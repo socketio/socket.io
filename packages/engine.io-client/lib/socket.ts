@@ -249,9 +249,9 @@ export interface SocketOptions {
 
   /**
    * parameters of the WebSocket permessage-deflate extension (see ws module api docs). Set to false to disable.
-   * @default false
+   * @default { threshold: 1024 }
    */
-  perMessageDeflate?: { threshold: number };
+  perMessageDeflate?: false | { threshold?: number };
 
   /**
    * The path to get our client file from, in the case of the server
