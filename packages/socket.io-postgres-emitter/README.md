@@ -71,7 +71,7 @@ setInterval(() => {
 const io = new Emitter(pool);
 ```
 
-The `pool` argument is a [Pool object](https://node-postgres.com/api/pool) from the `pg` package.
+The `pool` argument is a [Pool object](https://node-postgres.com/apis/pool) from the `pg` package.
 
 ### `Emitter#to(room:string):BroadcastOperator`
 ### `Emitter#in(room:string):BroadcastOperator`
