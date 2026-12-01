@@ -7,6 +7,7 @@ const debug = debugModule("engine.io-client:polling"); // debug()
 
 export abstract class Polling extends Transport {
   private _polling: boolean = false;
+  private _abortPause?: () => void;
 
   override get name() {
     return "polling";
@@ -29,36 +30,86 @@ export abstract class Polling extends Transport {
    * @package
    */
   override pause(onPause) {
+    this._abortPause?.();
+    this._abortPause = undefined;
     this.readyState = "pausing";
 
+    let aborted = false;
+
     const pause = () => {
+      if (aborted || "pausing" !== this.readyState) return;
       debug("paused");
+      this._abortPause = undefined;
       this.readyState = "paused";
       onPause();
     };
 
     if (this._polling || !this.writable) {
       let total = 0;
+      let onPollComplete: (() => void) | undefined;
+      let onDrain: (() => void) | undefined;
 
       if (this._polling) {
         debug("we are currently polling - waiting to pause");
         total++;
-        this.once("pollComplete", function () {
+        onPollComplete = () => {
+          if (aborted) return;
           debug("pre-pause polling complete");
+          onPollComplete = undefined;
           --total || pause();
-        });
+        };
+        this.once("pollComplete", onPollComplete);
       }
 
       if (!this.writable) {
         debug("we are currently writing - waiting to pause");
         total++;
-        this.once("drain", function () {
+        onDrain = () => {
+          if (aborted) return;
           debug("pre-pause writing complete");
+          onDrain = undefined;
           --total || pause();
-        });
+        };
+        this.once("drain", onDrain);
       }
+
+      this._abortPause = () => {
+        aborted = true;
+        if (onPollComplete) {
+          this.off("pollComplete", onPollComplete);
+          onPollComplete = undefined;
+        }
+        if (onDrain) {
+          this.off("drain", onDrain);
+          onDrain = undefined;
+        }
+      };
     } else {
       pause();
+    }
+  }
+
+  /**
+   * Resumes polling after an aborted pause.
+   *
+   * @package
+   */
+  override resume() {
+    if ("pausing" !== this.readyState && "paused" !== this.readyState) {
+      return;
+    }
+
+    debug("resuming polling");
+    this._abortPause?.();
+    this._abortPause = undefined;
+    this.readyState = "open";
+
+    if (
+      !this._polling &&
+      "closing" !== this.socket?.readyState &&
+      "closed" !== this.socket?.readyState
+    ) {
+      this._poll();
     }
   }
 
@@ -106,7 +157,7 @@ export abstract class Polling extends Transport {
       this._polling = false;
       this.emitReserved("pollComplete");
 
-      if ("open" === this.readyState) {
+      if ("open" === this.readyState && !this._polling) {
         this._poll();
       } else {
         debug('ignoring poll - transport state "%s"', this.readyState);

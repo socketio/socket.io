@@ -123,6 +123,426 @@ describe("node.js", () => {
       done();
     });
   });
+
+  describe("aborted upgrade probe", () => {
+    const { createServer } = require("node:http");
+    const { WebSocketServer } = require("ws");
+
+    function createFakeUpgradeServer(options = {}) {
+      let heldPoll = null;
+      let heldPost = null;
+      let pollCount = 0;
+      let postBodies = [];
+      let overlapError = null;
+      let onPollCb = null;
+      let onPostCb = null;
+
+      const httpServer = createServer((req, res) => {
+        if (req.method === "POST") {
+          let body = "";
+          req.on("data", (chunk) => (body += chunk));
+          req.on("end", () => {
+            postBodies.push(body);
+            if (options.holdPost && !heldPost) {
+              heldPost = () => {
+                res.end("ok");
+                heldPost = null;
+              };
+              onPostCb?.(body);
+              return;
+            }
+            res.end("ok");
+            onPostCb?.(body);
+          });
+          return;
+        }
+
+        const url = new URL(req.url, "http://localhost");
+        if (!url.searchParams.has("sid")) {
+          res.end(
+            `0${JSON.stringify({
+              sid: "test-sid",
+              upgrades: ["websocket"],
+              pingInterval: options.pingInterval ?? 300,
+              pingTimeout: options.pingTimeout ?? 300,
+              maxPayload: 1000000,
+            })}`,
+          );
+          return;
+        }
+
+        if (heldPoll) {
+          overlapError = new Error("overlapping polling GET requests");
+          res.writeHead(400);
+          res.end();
+          return;
+        }
+
+        pollCount++;
+        heldPoll = res;
+        onPollCb?.(pollCount);
+      });
+
+      const wss = new WebSocketServer({ server: httpServer });
+      wss.on("connection", (ws) => {
+        ws.on("message", (data) => {
+          if (data.toString() !== "2probe") return;
+          ws.send("3probe");
+          if (options.onProbePong) {
+            options.onProbePong(ws);
+          } else {
+            setTimeout(() => {
+              if (options.cleanClose) {
+                ws.close(1000);
+              } else {
+                ws.terminate();
+              }
+            }, options.closeDelay ?? 20);
+          }
+        });
+      });
+
+      return {
+        httpServer,
+        wss,
+        get pollCount() {
+          return pollCount;
+        },
+        get postBodies() {
+          return postBodies;
+        },
+        get overlapError() {
+          return overlapError;
+        },
+        set onPoll(fn) {
+          onPollCb = fn;
+        },
+        set onPost(fn) {
+          onPostCb = fn;
+        },
+        flushPoll(payload) {
+          if (heldPoll) {
+            const res = heldPoll;
+            heldPoll = null;
+            res.end(payload);
+          }
+        },
+        flushPost() {
+          if (heldPost) {
+            heldPost();
+          }
+        },
+        close(cb) {
+          if (heldPoll) {
+            heldPoll.end("6");
+            heldPoll = null;
+          }
+          if (heldPost) {
+            heldPost();
+          }
+          for (const client of wss.clients) {
+            client.terminate();
+          }
+          wss.close(() => {
+            httpServer.close(cb);
+            httpServer.closeAllConnections?.();
+          });
+        },
+      };
+    }
+
+    it("should resume polling and flush when the probe terminates during pause", (done) => {
+      const server = createFakeUpgradeServer();
+      let finished = false;
+      let socket;
+
+      const finish = (err) => {
+        if (finished) return;
+        finished = true;
+        socket?.close();
+        server.close(() => done(err));
+      };
+
+      server.httpServer.listen(0, () => {
+        const { port } = server.httpServer.address();
+        socket = new Socket(`http://localhost:${port}`);
+
+        socket.on("close", (reason) => {
+          if (!finished) {
+            finish(new Error(`unexpected socket close: ${reason}`));
+          }
+        });
+
+        socket.on("upgradeError", () => {
+          try {
+            expect(socket.upgrading).to.be(false);
+          } catch (err) {
+            return finish(err);
+          }
+          socket.send("hello");
+        });
+
+        let gotHello = false;
+        let gotPong = false;
+
+        server.onPost = (body) => {
+          if (server.overlapError) return finish(server.overlapError);
+
+          if (body.includes("4hello")) {
+            gotHello = true;
+            // End the held poll with a ping to verify polling resumes and pong is sent
+            server.flushPoll("2");
+          } else if (body.includes("3")) {
+            gotPong = true;
+            if (gotHello && server.pollCount >= 2) {
+              try {
+                expect(socket.readyState).to.be("open");
+                expect(socket.upgrading).to.be(false);
+                expect(socket.transport.name).to.be("polling");
+                finish();
+              } catch (err) {
+                finish(err);
+              }
+            }
+          }
+        };
+
+        server.onPoll = (count) => {
+          if (server.overlapError) return finish(server.overlapError);
+
+          if (count >= 2 && gotHello && gotPong) {
+            try {
+              expect(socket.readyState).to.be("open");
+              expect(socket.upgrading).to.be(false);
+              expect(socket.transport.name).to.be("polling");
+              finish();
+            } catch (err) {
+              finish(err);
+            }
+          }
+        };
+      });
+    });
+
+    it("should resume polling when the probe closes cleanly during pause", (done) => {
+      const server = createFakeUpgradeServer({ cleanClose: true });
+      let finished = false;
+      let socket;
+
+      const finish = (err) => {
+        if (finished) return;
+        finished = true;
+        socket?.close();
+        server.close(() => done(err));
+      };
+
+      server.httpServer.listen(0, () => {
+        const { port } = server.httpServer.address();
+        socket = new Socket(`http://localhost:${port}`);
+
+        socket.on("close", (reason) => {
+          if (!finished) {
+            finish(new Error(`unexpected socket close: ${reason}`));
+          }
+        });
+
+        socket.on("upgradeError", () => {
+          socket.send("after-clean-close");
+        });
+
+        server.onPost = (body) => {
+          if (server.overlapError) return finish(server.overlapError);
+          if (body.includes("4after-clean-close")) {
+            finish();
+          }
+        };
+      });
+    });
+
+    it("should restart polling when the probe fails after pollComplete while write is still pending", (done) => {
+      let probeWs = null;
+      const server = createFakeUpgradeServer({
+        holdPost: true,
+        pingInterval: 1000,
+        pingTimeout: 1000,
+        onProbePong: (ws) => {
+          probeWs = ws;
+        },
+      });
+      let finished = false;
+      let socket;
+
+      const finish = (err) => {
+        if (finished) return;
+        finished = true;
+        socket?.close();
+        server.close(() => done(err));
+      };
+
+      server.httpServer.listen(0, () => {
+        const { port } = server.httpServer.address();
+        socket = new Socket(`http://localhost:${port}`);
+
+        socket.on("open", () => {
+          // Trigger an in-flight POST that the server holds open
+          socket.send("in-flight");
+        });
+
+        socket.on("upgrading", () => {
+          // Buffer a packet while upgrading
+          socket.send("queued-during-upgrade");
+
+          // Complete the held GET after transport.pause() is called, while the POST is still pending:
+          // polling enters "pausing" waiting on both pollComplete and drain.
+          // After pollComplete fires, _polling becomes false and readyState stays "pausing".
+          setImmediate(() => {
+            socket.transport.once("pollComplete", () => {
+              probeWs.terminate();
+            });
+            server.flushPoll("6");
+          });
+        });
+
+        let restartedPoll = false;
+        let receivedQueued = false;
+
+        server.onPoll = (count) => {
+          if (server.overlapError) return finish(server.overlapError);
+          if (count === 2) {
+            restartedPoll = true;
+            // Now let the held in-flight POST finish so the queued packet can flush
+            server.flushPost();
+          }
+        };
+
+        server.onPost = (body) => {
+          if (server.overlapError) return finish(server.overlapError);
+          if (body.includes("4queued-during-upgrade")) {
+            receivedQueued = true;
+            if (restartedPoll && receivedQueued) {
+              finish();
+            }
+          }
+        };
+      });
+    });
+
+    it("should flush buffered packets and close when close() is deferred and probe fails", (done) => {
+      const server = createFakeUpgradeServer({
+        pingInterval: 1000,
+        pingTimeout: 1000,
+      });
+      let finished = false;
+      let socket;
+
+      const finish = (err) => {
+        if (finished) return;
+        finished = true;
+        server.close(() => done(err));
+      };
+
+      server.httpServer.listen(0, () => {
+        const { port } = server.httpServer.address();
+        socket = new Socket(`http://localhost:${port}`);
+
+        socket.on("upgrading", () => {
+          socket.send("final-msg");
+          socket.close();
+        });
+
+        socket.on("close", (reason) => {
+          try {
+            expect(reason).to.be("forced close");
+            expect(socket.upgrading).to.be(false);
+            expect(socket.writeBuffer).to.have.length(0);
+            expect(
+              server.postBodies.some((body) => body.includes("4final-msg")),
+            ).to.be(true);
+            finish();
+          } catch (err) {
+            finish(err);
+          }
+        });
+      });
+    });
+
+    it("should close cleanly when close() is deferred with empty buffer and probe fails", (done) => {
+      const server = createFakeUpgradeServer({
+        pingInterval: 1000,
+        pingTimeout: 1000,
+      });
+      let finished = false;
+      let socket;
+
+      const finish = (err) => {
+        if (finished) return;
+        finished = true;
+        server.close(() => done(err));
+      };
+
+      server.httpServer.listen(0, () => {
+        const { port } = server.httpServer.address();
+        socket = new Socket(`http://localhost:${port}`);
+
+        socket.on("upgrading", () => {
+          socket.close();
+        });
+
+        socket.on("close", (reason) => {
+          try {
+            expect(reason).to.be("forced close");
+            expect(socket.upgrading).to.be(false);
+            expect(server.overlapError).to.be(null);
+            finish();
+          } catch (err) {
+            finish(err);
+          }
+        });
+      });
+    });
+
+    it("should clear upgrading if the probe closes synchronously inside the upgrading listener", (done) => {
+      const server = createFakeUpgradeServer({
+        pingInterval: 1000,
+        pingTimeout: 1000,
+        onProbePong: () => {},
+      });
+      let finished = false;
+      let socket;
+
+      const finish = (err) => {
+        if (finished) return;
+        finished = true;
+        socket?.close();
+        server.close(() => done(err));
+      };
+
+      server.httpServer.listen(0, () => {
+        const { port } = server.httpServer.address();
+        socket = new Socket(`http://localhost:${port}`);
+
+        socket.on("upgrading", (probeTransport) => {
+          probeTransport.close();
+        });
+
+        socket.on("upgradeError", () => {
+          try {
+            expect(socket.upgrading).to.be(false);
+          } catch (err) {
+            return finish(err);
+          }
+          socket.send("after-sync-abort");
+        });
+
+        server.onPost = (body) => {
+          if (server.overlapError) return finish(server.overlapError);
+          if (body.includes("4after-sync-abort")) {
+            finish();
+          }
+        };
+      });
+    });
+  });
 });
 
 describe("cookie parsing", () => {

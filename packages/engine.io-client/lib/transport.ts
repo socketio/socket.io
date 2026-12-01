@@ -173,6 +173,11 @@ export abstract class Transport extends Emitter<
    */
   public pause(onPause: () => void) {}
 
+  /**
+   * Resumes the transport after an aborted upgrade pause.
+   */
+  public resume() {}
+
   protected createUri(schema: string, query: Record<string, unknown> = {}) {
     return (
       schema +
