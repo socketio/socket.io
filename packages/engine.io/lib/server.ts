@@ -187,6 +187,10 @@ function computeProtocolRevision(req: EngineRequest): number {
   return req._query.EIO === "4" ? 4 : 3; // 3rd revision by default
 }
 
+function onSocketError() {
+  this.destroy();
+}
+
 export abstract class BaseServer extends EventEmitter {
   public opts: ServerOptions;
 
@@ -859,6 +863,8 @@ export class Server extends BaseServer {
     socket: Duplex,
     upgradeHead: Buffer,
   ) {
+    socket.on("error", onSocketError);
+
     const engineRequest = req as EngineRequest;
 
     this.prepare(engineRequest);
@@ -1078,13 +1084,10 @@ function abortRequest(
  */
 
 function abortUpgrade(
-  socket,
-  errorCode,
+  socket: Duplex,
+  errorCode: number,
   errorContext: { message?: string } = {},
 ) {
-  socket.on("error", () => {
-    debug("ignoring error from closed connection");
-  });
   if (socket.writable) {
     const message = errorContext.message || Server.errorMessages[errorCode];
     const length = Buffer.byteLength(message);
