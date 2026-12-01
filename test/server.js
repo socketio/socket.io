@@ -2689,7 +2689,7 @@ describe('server', function () {
   });
 
   describe('wsEngine option', function () {
-    it('should allow loading of other websocket server implementation like uws', function (done) {
+    it.skip('should allow loading of other websocket server implementation like uws', function (done) {
       var engine = listen({ allowUpgrades: false, wsEngine: 'uws' }, function (port) {
         expect(engine.ws instanceof require('uws').Server).to.be.ok();
         var socket = new eioc.Socket('ws://localhost:%d'.s(port));

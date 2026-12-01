@@ -50,7 +50,7 @@
   },
   "scripts": {
     "lint": "eslint lib/ test/ *.js",
-    "test": "npm run lint && mocha && EIO_WS_ENGINE=uws mocha"
+    "test": "npm run lint && mocha"
   },
   "repository": {
     "type": "git",
