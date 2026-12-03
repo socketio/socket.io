@@ -25,6 +25,10 @@ var NODE_LT_443 = (function () {
 // are we running uws wsEngine ?
 var UWS_ENGINE = process.env.EIO_WS_ENGINE === 'uws';
 
+function sleep (duration) {
+  return new Promise(resolve => setTimeout(resolve, duration));
+}
+
 /**
  * Tests.
  */
@@ -2723,6 +2727,78 @@ describe('server', function () {
         engine.on('connection', socket => {
           expect(socket.remoteAddress).to.be('::ffff:127.0.0.1');
           done();
+        });
+      });
+    });
+  });
+
+  describe('maxBufferedChunks option', () => {
+    it('should be receiving data when the number of chunks is below maxBufferedChunks', (done) => {
+      const engine = listen({ maxBufferedChunks: 2 }, (port) => {
+        const socket = eioc(`ws://localhost:${port}`, {
+          transports: ['polling']
+        });
+
+        socket.on('open', async () => {
+          const nodeReq = http.request(
+            {
+              hostname: 'localhost',
+              port,
+              path: `/engine.io/?transport=polling&EIO=3&sid=${socket.id}`,
+              method: 'POST',
+              headers: {
+                'Content-Type': 'text/plain',
+                'Transfer-Encoding': 'chunked'
+              }
+            },
+            (res) => {
+              expect(res.statusCode).to.be(200);
+              engine.close();
+              engine.httpServer.close();
+              done();
+            }
+          );
+
+          nodeReq.write('4');
+          await sleep(10);
+          nodeReq.write('20');
+          nodeReq.end();
+        });
+      });
+    });
+
+    it('should not be receiving data when getting too many chunks when polling', (done) => {
+      const engine = listen({ maxBufferedChunks: 2 }, (port) => {
+        const socket = eioc(`ws://localhost:${port}`, {
+          transports: ['polling']
+        });
+
+        socket.on('open', async () => {
+          const nodeReq = http.request(
+            {
+              hostname: 'localhost',
+              port,
+              path: `/engine.io/?transport=polling&EIO=3&sid=${socket.id}`,
+              method: 'POST',
+              headers: {
+                'Content-Type': 'text/plain',
+                'Transfer-Encoding': 'chunked'
+              }
+            },
+            (res) => {
+              expect(res.statusCode).to.be(413);
+              engine.close();
+              engine.httpServer.close();
+              done();
+            }
+          );
+
+          nodeReq.write('4');
+          await sleep(10);
+          nodeReq.write('2');
+          await sleep(10);
+          nodeReq.write('0');
+          nodeReq.end();
         });
       });
     });
