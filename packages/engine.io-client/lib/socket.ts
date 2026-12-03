@@ -610,6 +610,7 @@ export class Socket extends Emitter<
     debug('probing transport "%s"', name);
     let transport = this.createTransport(name);
     let failed = false;
+    let upgrading = false;
 
     Socket.priorWebsocketSuccess = false;
 
@@ -622,6 +623,7 @@ export class Socket extends Emitter<
         if (failed) return;
         if ("pong" === msg.type && "probe" === msg.data) {
           debug('probe transport "%s" pong', name);
+          upgrading = true;
           this.upgrading = true;
           this.emitReserved("upgrading", transport);
           if (!transport) return;
@@ -637,6 +639,7 @@ export class Socket extends Emitter<
 
             this.setTransport(transport);
             transport.send([{ type: "upgrade" }]);
+            upgrading = false;
             this.upgrading = false;
             this.emitReserved("upgrade", transport);
             transport = null;
@@ -672,9 +675,25 @@ export class Socket extends Emitter<
 
       freezeTransport();
 
+      const wasUpgrading = upgrading;
+      if (upgrading) {
+        upgrading = false;
+        this.upgrading = false;
+        if ("websocket" === name) {
+          Socket.priorWebsocketSuccess = false;
+        }
+        if ("closed" !== this.readyState) {
+          this.transport.resume();
+        }
+      }
+
       debug('probe transport "%s" failed because of error: %s', name, err);
 
       this.emitReserved("upgradeError", error);
+
+      if (wasUpgrading && "closed" !== this.readyState) {
+        this.flush();
+      }
     };
 
     function onTransportClose() {
