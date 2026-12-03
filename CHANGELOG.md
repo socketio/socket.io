@@ -1,3 +1,13 @@
+## [3.6.3](https://github.com/socketio/socket.io/compare/3.6.2...3.6.3) (2026-12-03)
+
+### Bug Fixes
+
+* add error listener for upgrade socket earlier ([1b36316](https://github.com/socketio/socket.io/commit/1b36316641054dca64be2d0426e993688572e6fc))
+* bound polling request chunk buffering ([60e2e1d](https://github.com/socketio/socket.io/commit/60e2e1deeda065d33ad2da66cab16012cb2e651c))
+* catch errors when destroying invalid upgrades ([59fbf5b](https://github.com/socketio/socket.io/commit/59fbf5b5f7071262e1b7657c5add6f12ee6f4318))
+
+
+
 ## [3.6.2](https://github.com/socketio/engine.io/compare/3.6.1...3.6.2) (2024-06-18)
 
 This release contains a bump of the `ws` dependency, which includes an important [security fix](https://github.com/websockets/ws/commit/e55e5106f10fcbaac37cfa89759e4cc0d073a52c).
