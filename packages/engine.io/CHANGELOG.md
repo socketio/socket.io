@@ -60,10 +60,24 @@ From the [3.x](https://github.com/socketio/engine.io/tree/3.x) branch:
 
 | Version                  | Release date  | `ws` version |
 |--------------------------|---------------|--------------|
+| [3.6.3](#363-2026-12-03) | December 2026 | `~7.5.14`    |
 | [3.6.2](#362-2024-06-18) | June 2024     | `~7.5.10`    |
 | [3.6.1](#361-2022-11-20) | November 2022 | `"`          |
 | [3.6.0](#360-2022-06-06) | June 2022     | `"`          |
 | [3.5.0](#350-2020-12-30) | December 2020 | `~7.4.2`     |
+
+## [3.6.3](https://github.com/socketio/socket.io/compare/engine.io%403.6.2...engine.io%403.6.3) (2026-12-03)
+
+### Bug Fixes
+
+* add error listener for upgrade socket earlier ([1b36316](https://github.com/socketio/socket.io/commit/1b36316641054dca64be2d0426e993688572e6fc))
+* bound polling request chunk buffering ([60e2e1d](https://github.com/socketio/socket.io/commit/60e2e1deeda065d33ad2da66cab16012cb2e651c))
+* catch errors when destroying invalid upgrades ([59fbf5b](https://github.com/socketio/socket.io/commit/59fbf5b5f7071262e1b7657c5add6f12ee6f4318))
+
+### Dependencies
+
+- [`ws@~7.5.14`](https://github.com/websockets/ws/releases/tag/7.5.14) ([diff](https://github.com/websockets/ws/compare/7.5.10...7.5.14))
+
 
 
 ## [6.6.13](https://github.com/socketio/socket.io/compare/engine.io%406.6.12...engine.io%406.6.13) (2026-11-23)
