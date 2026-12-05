@@ -11,4 +11,4 @@ else
 fi
 
 # for backward compatibility with `const socket = require("socket.io-client")(...)`
-echo -e '\nmodule.exports = lookup;' >> ./build/cjs/index.js
+echo -e '\nmodule.exports = Object.assign(lookup, exports);' >> ./build/cjs/index.js
