@@ -66,6 +66,28 @@ describe("node.js", () => {
     });
   });
 
+  it("should respect the maxPayload value after an empty binary packet", (done) => {
+    const socket = new Socket({ transports: ["polling"] });
+    socket.on("open", () => {
+      socket.send("first"); // sent right away, the next packets are buffered
+      socket.send(Buffer.alloc(0));
+      socket.send(repeat("a", 60));
+      socket.send(repeat("b", 60));
+
+      socket.on("close", (reason) => {
+        done(new Error(`unexpected close: ${reason}`));
+      });
+
+      socket.on("message", (data) => {
+        if (data === repeat("b", 60)) {
+          socket.off("close");
+          socket.close();
+          done();
+        }
+      });
+    });
+  });
+
   it("should send cookies with withCredentials: true", (done) => {
     const socket = new Socket("http://localhost:3000", {
       transports: ["polling"],
