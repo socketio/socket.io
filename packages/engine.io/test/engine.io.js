@@ -4,10 +4,9 @@ const listen = require("./common").listen;
 const expect = require("expect.js");
 const request = require("superagent");
 const http = require("http");
-
-/**
- * Tests.
- */
+const { execFile } = require("node:child_process");
+const { join } = require("node:path");
+const success = require("./utils/success");
 
 describe("engine", () => {
   it("should expose protocol number", () => {
@@ -37,11 +36,11 @@ describe("engine", () => {
       if (process.env.EIO_WS_ENGINE === "uws") {
         return this.skip();
       }
-      listen((port) => {
+      const engine = listen((port) => {
         request.get(`http://localhost:${port}`, (err, res) => {
           expect(err).to.be.an(Error);
           expect(res.status).to.be(501);
-          done();
+          success(done, engine);
         });
       });
     });
@@ -102,6 +101,7 @@ describe("engine", () => {
 
         client.on("end", () => {
           clearTimeout(check);
+          server.close();
           done();
         });
       });
@@ -127,6 +127,8 @@ describe("engine", () => {
 
           setTimeout(() => {
             client.removeListener("end", onEnd);
+            client.destroySoon();
+            server.close();
             done();
           }, 100);
 
@@ -165,6 +167,7 @@ describe("engine", () => {
           }, 100);
 
           function onEnd() {
+            server.close();
             done();
           }
 
@@ -208,7 +211,10 @@ describe("engine", () => {
 
           client.on("data", (data) => {});
 
-          client.on("end", done);
+          client.on("end", () => {
+            server.close();
+            done();
+          });
         });
       });
     });
@@ -247,6 +253,24 @@ describe("engine", () => {
             });
           },
         );
+      });
+    });
+
+    it("should ignore connection resets", function (done) {
+      if (process.env.EIO_WS_ENGINE === "uws") {
+        this.skip();
+      }
+
+      const runFixture = (filename, done) =>
+        execFile(
+          process.execPath,
+          [join(__dirname, "fixtures", filename)],
+          done,
+        );
+
+      runFixture("connection-reset.js", (err) => {
+        expect(err).to.be(null);
+        done();
       });
     });
   });
