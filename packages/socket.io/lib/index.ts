@@ -813,7 +813,9 @@ export class Server<
       for (const [regex, parentNamespace] of this.parentNamespacesFromRegExp) {
         if (regex.test(name as string)) {
           debug("attaching namespace %s to parent namespace %s", name, regex);
-          return parentNamespace.createChild(name as string);
+          const child = parentNamespace.createChild(name as string);
+          if (fn) child.on("connect", fn);
+          return child;
         }
       }
 
