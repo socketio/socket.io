@@ -22,6 +22,7 @@ import { createPacketDecoderStream } from "engine.io-parser";
 import type { EngineRequest, Transport } from "./transport";
 import type { CookieSerializeOptions } from "./contrib/types.cookie";
 import { objectFromEntries } from "./utils/objectFromEntries";
+import { ZlibOptions } from "node:zlib";
 
 const debug = debugModule("engine");
 
@@ -80,6 +81,11 @@ export interface ServerOptions {
    */
   maxHttpBufferSize?: number;
   /**
+   * How many milliseconds to wait for an HTTP request body to be fully received.
+   * @default 30_000
+   */
+  httpRequestBodyTimeout?: number;
+  /**
    * A function that receives a given handshake or upgrade request as its first parameter,
    * and can decide whether to continue or not. The second argument is a function that needs
    * to be called with the decided information: fn(err, success), where success is a boolean
@@ -114,7 +120,12 @@ export interface ServerOptions {
    * parameters of the http compression for the polling transports (see zlib api docs). Set to false to disable.
    * @default true
    */
-  httpCompression?: boolean | object;
+  httpCompression?: false | (ZlibOptions & { threshold: number });
+  /**
+   * The maximum number of chunks that can be buffered while reading an HTTP request body.
+   * @default 10_000
+   */
+  maxBufferedChunks?: number;
   /**
    * what WebSocket server implementation to use. Specified module must
    * conform to the ws interface (see ws module api docs).
@@ -176,6 +187,10 @@ function computeProtocolRevision(req: EngineRequest): number {
   return req._query.EIO === "4" ? 4 : 3; // 3rd revision by default
 }
 
+function onSocketError() {
+  this.destroy();
+}
+
 export abstract class BaseServer extends EventEmitter {
   public opts: ServerOptions;
 
@@ -209,6 +224,8 @@ export abstract class BaseServer extends EventEmitter {
         },
         cors: false,
         allowEIO3: false,
+        maxBufferedChunks: 10_000,
+        httpRequestBodyTimeout: 30_000,
       },
       opts,
     );
@@ -395,22 +412,13 @@ export abstract class BaseServer extends EventEmitter {
       return callback();
     }
 
-    const apply = (i) => {
-      debug("applying middleware n°%d", i + 1);
-      this.middlewares[i](req, res, (err?: any) => {
-        if (err) {
-          return callback(err);
-        }
+    let chain = Promise.resolve();
 
-        if (i + 1 < this.middlewares.length) {
-          apply(i + 1);
-        } else {
-          callback();
-        }
-      });
-    };
+    for (const middleware of this.middlewares) {
+      chain = chain.then(() => runMiddleware(middleware, req, res));
+    }
 
-    apply(0);
+    chain.then(() => callback(), callback);
   }
 
   /**
@@ -491,12 +499,6 @@ export abstract class BaseServer extends EventEmitter {
 
     try {
       var transport = this.createTransport(transportName, req);
-      if ("polling" === transportName) {
-        transport.maxHttpBufferSize = this.opts.maxHttpBufferSize;
-        transport.httpCompression = this.opts.httpCompression;
-      } else if ("websocket" === transportName) {
-        transport.perMessageDeflate = this.opts.perMessageDeflate;
-      }
     } catch (e) {
       debug('error handshaking to transport "%s"', transportName);
       this.emit("connection_error", {
@@ -605,7 +607,7 @@ export abstract class BaseServer extends EventEmitter {
     }
 
     if (value.data === undefined) {
-      const transport = new WebTransport(session, stream, reader);
+      const transport = new WebTransport(session, stream, reader, {});
 
       // note: we cannot use "this.generateId()", because there is no "req" argument
       const id = base64id.generateId();
@@ -646,7 +648,7 @@ export abstract class BaseServer extends EventEmitter {
     } else {
       debug("upgrading existing transport");
 
-      const transport = new WebTransport(session, stream, reader);
+      const transport = new WebTransport(session, stream, reader, {});
       client._maybeUpgrade(transport);
     }
   }
@@ -685,13 +687,17 @@ export abstract class BaseServer extends EventEmitter {
  *
  * @see https://nodejs.org/api/http.html#class-httpserverresponse
  */
-class WebSocketResponse {
+class WebSocketResponse extends EventEmitter {
   constructor(
     readonly req,
     readonly socket: Duplex,
   ) {
+    super();
     // temporarily store the response headers on the req object (see the "headers" event)
     req[kResponseHeaders] = {};
+    // some middlewares (like pino-http) rely on the "close" event to know when the response is done, which the
+    // underlying socket does not expose by default
+    socket.once("close", () => this.emit("close"));
   }
 
   public setHeader(name: string, value: any) {
@@ -711,6 +717,7 @@ class WebSocketResponse {
   public writeHead() {}
 
   public end() {
+    this.emit("finish");
     // we could return a proper error code, but the WebSocket client will emit an "error" event anyway.
     this.socket.destroy();
   }
@@ -738,6 +745,7 @@ export class Server extends BaseServer {
       clientTracking: false,
       perMessageDeflate: this.opts.perMessageDeflate,
       maxPayload: this.opts.maxHttpBufferSize,
+      maxBufferedChunks: this.opts.maxBufferedChunks,
     });
 
     if (typeof this.ws.on === "function") {
@@ -788,7 +796,13 @@ export class Server extends BaseServer {
     req: IncomingMessage,
   ): Transport {
     // @ts-expect-error 'polling' is a plain function used as constructor
-    return new transports[transportName](req);
+    return new transports[transportName](req, {
+      perMessageDeflate: this.opts.perMessageDeflate,
+      maxHttpBufferSize: this.opts.maxHttpBufferSize,
+      maxBufferedChunks: this.opts.maxBufferedChunks,
+      httpCompression: this.opts.httpCompression,
+      httpRequestBodyTimeout: this.opts.httpRequestBodyTimeout,
+    });
   }
 
   /**
@@ -849,6 +863,8 @@ export class Server extends BaseServer {
     socket: Duplex,
     upgradeHead: Buffer,
   ) {
+    socket.on("error", onSocketError);
+
     const engineRequest = req as EngineRequest;
 
     this.prepare(engineRequest);
@@ -942,8 +958,6 @@ export class Server extends BaseServer {
           req._query.transport as TransportName,
           req,
         );
-        // @ts-expect-error this option is only for WebSocket impl
-        transport.perMessageDeflate = this.opts.perMessageDeflate;
         client._maybeUpgrade(transport);
       }
     } else {
@@ -1006,12 +1020,13 @@ export class Server extends BaseServer {
           // but by adding a handler, we prevent that
           // and if no eio thing handles the upgrade
           // then the socket needs to die!
+          socket.on("error", (e) => {
+            debug("error while destroying upgrade: %s", e.message);
+          });
+
           setTimeout(function () {
             // @ts-ignore
             if (socket.writable && socket.bytesWritten <= 0) {
-              socket.on("error", (e) => {
-                debug("error while destroying upgrade: %s", e.message);
-              });
               return socket.end();
             }
           }, destroyUpgradeTimeout);
@@ -1042,6 +1057,15 @@ function abortRequest(
       ? errorContext.message
       : Server.errorMessages[errorCode];
 
+  // a middleware may have already committed the response before failing
+  if (res.headersSent) {
+    debug("response headers already sent, skipping error response");
+    if (!res.writableEnded) {
+      res.end();
+    }
+    return;
+  }
+
   res.writeHead(statusCode, { "Content-Type": "application/json" });
   res.end(
     JSON.stringify({
@@ -1060,13 +1084,10 @@ function abortRequest(
  */
 
 function abortUpgrade(
-  socket,
-  errorCode,
+  socket: Duplex,
+  errorCode: number,
   errorContext: { message?: string } = {},
 ) {
-  socket.on("error", () => {
-    debug("ignoring error from closed connection");
-  });
   if (socket.writable) {
     const message = errorContext.message || Server.errorMessages[errorCode];
     const length = Buffer.byteLength(message);
@@ -1082,6 +1103,37 @@ function abortUpgrade(
     );
   }
   socket.destroy();
+}
+
+function runMiddleware(
+  middleware: Middleware,
+  req: IncomingMessage,
+  res: ServerResponse,
+) {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+
+    const next = (err?: any) => {
+      if (settled) {
+        debug("middleware already settled, ignoring extra callback");
+        return;
+      }
+
+      settled = true;
+
+      if (err) {
+        reject(err);
+      } else {
+        resolve();
+      }
+    };
+
+    try {
+      Promise.resolve(middleware(req, res, next)).catch(next);
+    } catch (e) {
+      next(e);
+    }
+  });
 }
 
 /* eslint-disable */

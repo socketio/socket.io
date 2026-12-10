@@ -14,25 +14,13 @@ const compressionMethods = {
 };
 
 export class Polling extends Transport {
-  public maxHttpBufferSize: number;
-  public httpCompression: any;
-
   private req: HttpRequest & { cleanup: () => void };
   private res: HttpResponse;
   private dataReq: HttpRequest;
   private dataRes: HttpResponse;
   private shouldClose: Function;
 
-  private readonly closeTimeout: number;
-
-  /**
-   * HTTP polling constructor.
-   */
-  constructor(req) {
-    super(req);
-
-    this.closeTimeout = 30 * 1000;
-  }
+  private readonly closeTimeout = 30 * 1000;
 
   /**
    * Transport name
@@ -53,9 +41,9 @@ export class Polling extends Transport {
     // remove the reference to the ServerResponse object (as the first request of the session is kept in memory by default)
     req.res = null;
 
-    if (req.getMethod() === "get") {
+    if (req.method === "GET") {
       this.onPollRequest(req, res);
-    } else if (req.getMethod() === "post") {
+    } else if (req.method === "POST") {
       this.onDataRequest(req, res);
     } else {
       res.writeStatus("500 Internal Server Error");
@@ -119,20 +107,6 @@ export class Polling extends Transport {
       return;
     }
 
-    const expectedContentLength = Number(req.headers["content-length"]);
-
-    if (!expectedContentLength) {
-      this.onError("content-length header required");
-      res.writeStatus("411 Length Required").end();
-      return;
-    }
-
-    if (expectedContentLength > this.maxHttpBufferSize) {
-      this.onError("payload too large");
-      res.writeStatus("413 Payload Too Large").end();
-      return;
-    }
-
     const isBinary = "application/octet-stream" === req.headers["content-type"];
 
     if (isBinary && this.protocol === 4) {
@@ -143,9 +117,6 @@ export class Polling extends Transport {
     this.dataReq = req;
     this.dataRes = res;
 
-    let buffer;
-    let offset = 0;
-
     const headers = {
       // text/html is required instead of text/plain to avoid an
       // unwanted download dialog on certain user-agents (GH-43)
@@ -153,53 +124,69 @@ export class Polling extends Transport {
     };
 
     this.headers(req, headers);
-    for (let key in headers) {
-      res.writeHeader(key, String(headers[key]));
-    }
 
-    const onEnd = (buffer) => {
-      this.onData(buffer.toString());
+    const chunks: Buffer[] = [];
+    let contentLength = 0;
+    let isAborted = false;
+
+    const timeoutTimer = setTimeout(() => {
+      isAborted = true;
+      res.writeStatus("408 Request Timeout").end();
+      this.onError("http request timeout");
       this.onDataRequestCleanup();
-      res.cork(() => {
-        res.end("ok");
-      });
-    };
+    }, this.opts.httpRequestBodyTimeout);
 
     res.onAborted(() => {
+      clearTimeout(timeoutTimer);
       this.onDataRequestCleanup();
-      this.onError("data request connection closed prematurely");
+
+      if (!isAborted) {
+        this.onError("data request connection closed prematurely");
+      }
     });
 
-    res.onData((arrayBuffer, isLast) => {
-      const totalLength = offset + arrayBuffer.byteLength;
-      if (totalLength > expectedContentLength) {
-        this.onError("content-length mismatch");
-        res.close(); // calls onAborted
-        return;
-      }
-
-      if (!buffer) {
-        if (isLast) {
-          onEnd(Buffer.from(arrayBuffer));
-          return;
-        }
-        buffer = Buffer.allocUnsafe(expectedContentLength);
-      }
-
-      Buffer.from(arrayBuffer).copy(buffer, offset);
+    // collectBody() helper was added in v20.61.0 (March 2026)
+    res.onData((arrayBuffer: ArrayBuffer, isLast: boolean) => {
+      if (isAborted) return;
 
       if (isLast) {
-        if (totalLength != expectedContentLength) {
-          this.onError("content-length mismatch");
-          res.writeStatus("400 Content-Length Mismatch").end();
-          this.onDataRequestCleanup();
-          return;
-        }
-        onEnd(buffer);
+        clearTimeout(timeoutTimer);
+      }
+
+      // note: this creates a copy of the arraybuffer
+      const chunk = Buffer.from(new Uint8Array(arrayBuffer));
+
+      contentLength += chunk.length;
+
+      if (contentLength > this.opts.maxHttpBufferSize) {
+        isAborted = true;
+        res.writeStatus("413 Payload Too Large").end();
+        this.onError("payload too large");
+        this.onDataRequestCleanup();
         return;
       }
 
-      offset = totalLength;
+      chunks.push(chunk);
+
+      if (chunks.length > this.opts.maxBufferedChunks) {
+        isAborted = true;
+        res.writeStatus("413 Payload Too Large").end();
+        this.onError("too many chunks");
+        this.onDataRequestCleanup();
+        return;
+      }
+
+      if (isLast) {
+        const finalBuffer = Buffer.concat(chunks, contentLength);
+        this.onData(isBinary ? finalBuffer : finalBuffer.toString());
+        this.onDataRequestCleanup();
+        res.cork(() => {
+          for (let key in headers) {
+            res.writeHeader(key, String(headers[key]));
+          }
+          res.end("ok");
+        });
+      }
     });
   }
 
@@ -326,13 +313,13 @@ export class Polling extends Transport {
       callback();
     };
 
-    if (!this.httpCompression || !options.compress) {
+    if (!this.opts.httpCompression || !options.compress) {
       respond(data);
       return;
     }
 
     const len = isString ? Buffer.byteLength(data) : data.length;
-    if (len < this.httpCompression.threshold) {
+    if (len < this.opts.httpCompression.threshold) {
       respond(data);
       return;
     }
@@ -367,7 +354,7 @@ export class Polling extends Transport {
     const buffers = [];
     let nread = 0;
 
-    compressionMethods[encoding](this.httpCompression)
+    compressionMethods[encoding](this.opts.httpCompression)
       .on("error", callback)
       .on("data", function (chunk) {
         buffers.push(chunk);
