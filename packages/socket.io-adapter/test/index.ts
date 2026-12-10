@@ -551,5 +551,55 @@ describe("socket.io-adapter", () => {
 
       expect(session).to.be(null);
     });
+
+    it("should clear the cleanup interval on close()", () => {
+      const createdTimers: NodeJS.Timeout[] = [];
+      const clearedTimers: NodeJS.Timeout[] = [];
+      const originalSetInterval = global.setInterval;
+      const originalClearInterval = global.clearInterval;
+
+      global.setInterval = ((...args: Parameters<typeof setInterval>) => {
+        const timer = originalSetInterval(...args);
+        createdTimers.push(timer);
+        return timer;
+      }) as typeof setInterval;
+
+      global.clearInterval = ((timer?: NodeJS.Timeout) => {
+        if (timer) {
+          clearedTimers.push(timer);
+        }
+        return originalClearInterval(timer);
+      }) as typeof clearInterval;
+
+      try {
+        const adapter = new SessionAwareAdapter({
+          server: {
+            encoder: {
+              encode(packet) {
+                return packet;
+              },
+            },
+            opts: {
+              connectionStateRecovery: {
+                maxDisconnectionDuration: 5000,
+              },
+            },
+          },
+        });
+
+        expect(createdTimers.length).to.be(1);
+        expect(clearedTimers.length).to.be(0);
+
+        adapter.close();
+
+        expect(clearedTimers).to.eql(createdTimers);
+      } finally {
+        global.setInterval = originalSetInterval;
+        global.clearInterval = originalClearInterval;
+        for (const timer of createdTimers) {
+          originalClearInterval(timer);
+        }
+      }
+    });
   });
 });
