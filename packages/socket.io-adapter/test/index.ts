@@ -553,6 +553,8 @@ describe("socket.io-adapter", () => {
     });
 
     it("should clear the cleanup interval on close()", () => {
+      // Patch timer globals directly to avoid adding a mocking dependency (e.g. sinon)
+      // to socket.io-adapter; the `finally` block restores both globals unconditionally.
       const createdTimers: NodeJS.Timeout[] = [];
       const clearedTimers: NodeJS.Timeout[] = [];
       const originalSetInterval = global.setInterval;

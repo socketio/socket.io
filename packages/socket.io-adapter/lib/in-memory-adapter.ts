@@ -440,6 +440,7 @@ export class SessionAwareAdapter extends Adapter {
 
   override close() {
     clearInterval(this.cleanupTimer);
+    return super.close();
   }
 
   override persistSession(session: SessionToPersist) {
