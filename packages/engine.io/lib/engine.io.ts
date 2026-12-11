@@ -13,6 +13,7 @@ export type {
 export { uServer } from "./userver";
 export { Socket } from "./socket";
 export { Transport } from "./transport";
+export type { TransportCloseDescription } from "./transport";
 export const protocol = parser.protocol;
 
 /**
