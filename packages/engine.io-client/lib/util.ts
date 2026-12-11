@@ -30,7 +30,7 @@ export function byteLength(obj) {
   }
   // arraybuffer or blob, which are base64 encoded with HTTP long-polling: each group of 3 bytes gives 4 characters,
   // and the last group is padded (https://en.wikipedia.org/wiki/Base64)
-  return Math.ceil((obj.byteLength || obj.size) / 3) * 4;
+  return Math.ceil((obj.byteLength ?? obj.size) / 3) * 4;
 }
 
 function utf8Length(str) {
