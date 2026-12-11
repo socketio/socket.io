@@ -411,13 +411,14 @@ export class SessionAwareAdapter extends Adapter {
 
   private sessions: Map<PrivateSessionId, SessionWithTimestamp> = new Map();
   private packets: PersistedPacket[] = [];
+  private readonly cleanupTimer: NodeJS.Timeout;
 
   constructor(readonly nsp: any) {
     super(nsp);
     this.maxDisconnectionDuration =
       nsp.server.opts.connectionStateRecovery.maxDisconnectionDuration;
 
-    const timer = setInterval(() => {
+    this.cleanupTimer = setInterval(() => {
       const threshold = Date.now() - this.maxDisconnectionDuration;
       this.sessions.forEach((session, sessionId) => {
         const hasExpired = session.disconnectedAt < threshold;
@@ -434,7 +435,12 @@ export class SessionAwareAdapter extends Adapter {
       }
     }, 60 * 1000);
     // prevents the timer from keeping the process alive
-    timer.unref();
+    this.cleanupTimer.unref();
+  }
+
+  override close() {
+    clearInterval(this.cleanupTimer);
+    return super.close();
   }
 
   override persistSession(session: SessionToPersist) {
