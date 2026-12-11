@@ -115,7 +115,58 @@ export class ParentNamespace<
 class ParentBroadcastAdapter extends Adapter {
   broadcast(packet: any, opts: BroadcastOptions) {
     this.nsp.children.forEach((nsp) => {
-      nsp.adapter.broadcast(packet, opts);
+      nsp.adapter.broadcast(clonePacket(packet), opts);
     });
   }
+
+  broadcastWithAck(
+    packet: any,
+    opts: BroadcastOptions,
+    clientCountCallback: (clientCount: number) => void,
+    ack: (...args: any[]) => void,
+  ) {
+    const children = [...this.nsp.children];
+    if (children.length === 0) {
+      clientCountCallback(0);
+      return;
+    }
+
+    // Each child adapter reports the number of clients it notified once per
+    // server in the cluster. The counts are summed per round, so that the
+    // caller receives one callback per server, as with a regular adapter.
+    let pendingCount = children.length;
+    let clientCount = 0;
+    children.forEach((nsp) => {
+      nsp.adapter.broadcastWithAck(
+        clonePacket(packet),
+        opts,
+        (count: number) => {
+          clientCount += count;
+          if (--pendingCount === 0) {
+            clientCountCallback(clientCount);
+            pendingCount = children.length;
+            clientCount = 0;
+          }
+        },
+        ack,
+      );
+    });
+  }
+
+  serverCount(): Promise<number> {
+    const [firstChild] = this.nsp.children;
+    return firstChild ? firstChild.adapter.serverCount() : super.serverCount();
+  }
+}
+
+/**
+ * The packet must not be shared between child namespaces, as broadcasting
+ * mutates it (the namespace, the acknowledgement id and, with connection
+ * state recovery, the offset appended to the data).
+ */
+function clonePacket(packet: any) {
+  return {
+    ...packet,
+    data: Array.isArray(packet.data) ? packet.data.slice() : packet.data,
+  };
 }
