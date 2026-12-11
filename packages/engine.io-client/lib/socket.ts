@@ -735,6 +735,10 @@ export class Socket extends Emitter<
    * @private
    */
   protected onOpen() {
+    if (this.readyState === "closing" && this.writeBuffer.length === 0) {
+      debug("socket was closed before handshake completed, closing now");
+      return this._doClose();
+    }
     debug("socket open");
     this.readyState = "open";
     Socket.priorWebsocketSuccess = "websocket" === this.transport.name;
@@ -1018,16 +1022,10 @@ export class Socket extends Emitter<
    * Closes the connection.
    */
   public close() {
-    const close = () => {
-      this._onClose("forced close");
-      debug("socket closing - telling transport to close");
-      this.transport.close();
-    };
-
     const cleanupAndClose = () => {
       this.off("upgrade", cleanupAndClose);
       this.off("upgradeError", cleanupAndClose);
-      close();
+      this._doClose();
     };
 
     const waitForUpgrade = () => {
@@ -1037,6 +1035,7 @@ export class Socket extends Emitter<
     };
 
     if ("opening" === this.readyState || "open" === this.readyState) {
+      const wasOpening = this.readyState === "opening";
       this.readyState = "closing";
 
       if (this.writeBuffer.length) {
@@ -1044,17 +1043,28 @@ export class Socket extends Emitter<
           if (this.upgrading) {
             waitForUpgrade();
           } else {
-            close();
+            this._doClose();
           }
         });
       } else if (this.upgrading) {
         waitForUpgrade();
+      } else if (wasOpening) {
+        debug("deferring close until handshake completes");
       } else {
-        close();
+        this._doClose();
       }
     }
 
     return this;
+  }
+
+  /**
+   * Internal close logic - closes the transport and notifies listeners.
+   *
+   * @private
+   */
+  private _doClose() {
+    this._onClose("forced close");
   }
 
   /**
@@ -1065,6 +1075,11 @@ export class Socket extends Emitter<
   private _onError(err: Error) {
     debug("socket error %j", err);
     Socket.priorWebsocketSuccess = false;
+
+    if (this.readyState === "closing") {
+      debug("socket was closed before handshake errored, closing now");
+      return this._doClose();
+    }
 
     if (
       this.opts.tryAllTransports &&

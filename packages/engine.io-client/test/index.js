@@ -10,6 +10,7 @@ if (env.browser) {
 require("./engine.io-client");
 require("./socket");
 require("./transport");
+require("./close-deferral");
 require("./connection");
 require("./xmlhttprequest");
 require("./parseuri");
