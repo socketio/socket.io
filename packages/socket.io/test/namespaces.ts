@@ -769,6 +769,17 @@ describe("namespaces", () => {
       io.close();
     });
 
+    it("should call the callback passed to io.of() for a child namespace of a parent namespace", (done) => {
+      const io = new Server(0);
+      const socket = createClient(io, "/dynamic-101");
+
+      io.of(/^\/dynamic-\d+$/);
+      io.of("/dynamic-101", (serverSocket) => {
+        expect(serverSocket.nsp.name).to.be("/dynamic-101");
+        success(done, io, socket);
+      });
+    });
+
     it("should throw an error when a RegExp with global flag is passed to io.of()", () => {
       const io = new Server();
       expect(() => {
