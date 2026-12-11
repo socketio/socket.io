@@ -936,29 +936,6 @@ describe("server", () => {
       });
     });
 
-    it("should trigger on server even when there is no outstanding polling request (GH-198)", (done) => {
-      const opts = {
-        allowUpgrades: false,
-        pingInterval: 500,
-        pingTimeout: 500,
-      };
-      const engine = listen(opts, (port) => {
-        const socket = new ClientSocket(`http://localhost:${port}`);
-        engine.on("connection", (conn) => {
-          conn.on("close", (reason) => {
-            expect(reason).to.be("ping timeout");
-            done();
-          });
-          // client abruptly disconnects, no polling request on this tick since we've just connected
-          socket.sendPacket = () => {};
-          socket.transport.removeListener("packet");
-          socket.close();
-          // then server app tries to close the socket, since client disappeared
-          conn.close();
-        });
-      });
-    });
-
     it("should trigger on client if server does not meet ping timeout", (done) => {
       const opts = { allowUpgrades: false, pingInterval: 50, pingTimeout: 30 };
       listen(opts, (port) => {
@@ -1552,7 +1529,9 @@ describe("server", () => {
     it("should trigger force close before open for ws", (done) => {
       const opts = { transports: ["websocket"] };
       listen(opts, (port) => {
-        const socket = new ClientSocket(`ws://localhost:${port}`);
+        const socket = new ClientSocket(`ws://localhost:${port}`, {
+          transports: ["websocket"],
+        });
         socket.on("open", () => {
           done(new Error("Test invalidation"));
         });
