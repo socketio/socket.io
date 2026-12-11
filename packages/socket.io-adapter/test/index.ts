@@ -315,6 +315,45 @@ describe("socket.io-adapter", () => {
       adapter.delAll("s1");
       done();
     });
+
+    it("should update sids before emitting 'leave-room' and 'delete-room' in delAll", () => {
+      const adapter = new Adapter({ server: { encoder: null } });
+      const events: Array<{
+        event: string;
+        room: string;
+        rooms: string[];
+        hasSid: boolean;
+      }> = [];
+
+      adapter.on("leave-room", (room, sid) => {
+        events.push({
+          event: "leave-room",
+          room,
+          rooms: [...adapter.sids.get(sid)],
+          hasSid: adapter.sids.has(sid),
+        });
+      });
+
+      adapter.on("delete-room", (room) => {
+        events.push({
+          event: "delete-room",
+          room,
+          rooms: [...adapter.sids.get("s1")],
+          hasSid: adapter.sids.has("s1"),
+        });
+      });
+
+      adapter.addAll("s1", new Set(["r1", "r2"]));
+      adapter.delAll("s1");
+
+      expect(events).to.eql([
+        { event: "leave-room", room: "r1", rooms: ["r2"], hasSid: true },
+        { event: "delete-room", room: "r1", rooms: ["r2"], hasSid: true },
+        { event: "leave-room", room: "r2", rooms: [], hasSid: true },
+        { event: "delete-room", room: "r2", rooms: [], hasSid: true },
+      ]);
+      expect(adapter.sids.has("s1")).to.be(false);
+    });
   });
 
   describe("connection state recovery", () => {
