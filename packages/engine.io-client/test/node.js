@@ -269,7 +269,7 @@ describe("node.js", () => {
       });
     });
   });
-  
+
   it("should not modify an array of cookies in the extraHeaders option", (done) => {
     const extraHeaders = { cookie: ["foo=bar"] };
     const socket = new Socket("http://localhost:3000", {
