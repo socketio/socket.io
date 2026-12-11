@@ -136,11 +136,13 @@ export class Adapter extends EventEmitter {
    * @param {SocketId} id   the socket id
    */
   public delAll(id: SocketId): void {
-    if (!this.sids.has(id)) {
+    const rooms = this.sids.get(id);
+    if (!rooms) {
       return;
     }
 
-    for (const room of this.sids.get(id)) {
+    for (const room of rooms) {
+      rooms.delete(room);
       this._del(room, id);
     }
 
