@@ -18,6 +18,7 @@ const expect = require("expect.js");
 const request = require("superagent");
 const cookieMod = require("cookie");
 const { WebSocket } = require("ws");
+const success = require("./utils/success");
 
 const IS_CLIENT_V3 = process.env.EIO_CLIENT === "3";
 
@@ -25,9 +26,9 @@ const IS_CLIENT_V3 = process.env.EIO_CLIENT === "3";
 const onErrorMethod = IS_CLIENT_V3 ? "onError" : "_onError";
 const sendPacketMethod = IS_CLIENT_V3 ? "sendPacket" : "_sendPacket";
 
-/**
- * Tests.
- */
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 describe("server", () => {
   let engine, client;
@@ -935,29 +936,6 @@ describe("server", () => {
       });
     });
 
-    it("should trigger on server even when there is no outstanding polling request (GH-198)", (done) => {
-      const opts = {
-        allowUpgrades: false,
-        pingInterval: 500,
-        pingTimeout: 500,
-      };
-      const engine = listen(opts, (port) => {
-        const socket = new ClientSocket(`http://localhost:${port}`);
-        engine.on("connection", (conn) => {
-          conn.on("close", (reason) => {
-            expect(reason).to.be("ping timeout");
-            done();
-          });
-          // client abruptly disconnects, no polling request on this tick since we've just connected
-          socket.sendPacket = () => {};
-          socket.transport.removeListener("packet");
-          socket.close();
-          // then server app tries to close the socket, since client disappeared
-          conn.close();
-        });
-      });
-    });
-
     it("should trigger on client if server does not meet ping timeout", (done) => {
       const opts = { allowUpgrades: false, pingInterval: 50, pingTimeout: 30 };
       listen(opts, (port) => {
@@ -1551,7 +1529,9 @@ describe("server", () => {
     it("should trigger force close before open for ws", (done) => {
       const opts = { transports: ["websocket"] };
       listen(opts, (port) => {
-        const socket = new ClientSocket(`ws://localhost:${port}`);
+        const socket = new ClientSocket(`ws://localhost:${port}`, {
+          transports: ["websocket"],
+        });
         socket.on("open", () => {
           done(new Error("Test invalidation"));
         });
@@ -2202,10 +2182,6 @@ describe("server", () => {
     });
 
     it("should arrive when content is sent with chunked transfer-encoding (polling)", function (done) {
-      if (process.env.EIO_WS_ENGINE === "uws") {
-        // µWebSockets.js does not currently support chunked encoding: https://github.com/uNetworking/uWebSockets.js/issues/669
-        return this.skip();
-      }
       const engine = listen((port) => {
         const client = new ClientSocket(`ws://localhost:${port}`, {
           transports: ["polling"],
@@ -2632,6 +2608,128 @@ describe("server", () => {
         });
       });
     }
+
+    describe("maxBufferedChunks option", () => {
+      it("should be receiving data when the number of chunks is below maxBufferedChunks", (done) => {
+        // uWebSockets.js receives one additional empty chunk at the end
+        const maxBufferedChunks = process.env.EIO_WS_ENGINE === "uws" ? 3 : 2;
+        const engine = listen({ maxBufferedChunks }, (port) => {
+          const socket = new ClientSocket(`ws://localhost:${port}`, {
+            transports: ["polling"],
+          });
+
+          socket.on("open", async () => {
+            const nodeReq = http.request(
+              {
+                hostname: "localhost",
+                port,
+                path: `/engine.io/?transport=polling&EIO=${IS_CLIENT_V3 ? "3" : "4"}&sid=${socket.id}`,
+                method: "POST",
+                headers: {
+                  "Content-Type": "text/plain",
+                  "Transfer-Encoding": "chunked",
+                },
+              },
+              (res) => {
+                expect(res.statusCode).to.be(200);
+                success(done, engine);
+              },
+            );
+
+            nodeReq.write("4");
+            await sleep(10);
+            nodeReq.write("20");
+            nodeReq.end();
+          });
+        });
+      });
+
+      it("should not be receiving data when getting too many chunks when polling", (done) => {
+        const engine = listen({ maxBufferedChunks: 2 }, (port) => {
+          const socket = new ClientSocket(`ws://localhost:${port}`, {
+            transports: ["polling"],
+          });
+
+          socket.on("open", async () => {
+            const nodeReq = http.request(
+              {
+                hostname: "localhost",
+                port,
+                path: `/engine.io/?transport=polling&EIO=${IS_CLIENT_V3 ? "3" : "4"}&sid=${socket.id}`,
+                method: "POST",
+                headers: {
+                  "Content-Type": "text/plain",
+                  "Transfer-Encoding": "chunked",
+                },
+              },
+              (res) => {
+                expect(res.statusCode).to.be(413);
+                success(done, engine);
+              },
+            );
+
+            nodeReq.write("4");
+            await sleep(10);
+            nodeReq.write("2");
+            await sleep(10);
+            nodeReq.write("0");
+            nodeReq.end();
+          });
+        });
+      });
+    });
+
+    describe("httpRequestBodyTimeout option", () => {
+      it("should return 408 if request body is not finished within the timeout", (done) => {
+        const engine = listen({ httpRequestBodyTimeout: 100 }, (port) => {
+          request
+            .get(`http://localhost:${port}/engine.io/`)
+            .query({ transport: "polling", EIO: 4 })
+            .end((err, res) => {
+              const sid = JSON.parse(res.text.substring(1)).sid;
+
+              const dataReq = http.request(
+                {
+                  port,
+                  path: `/engine.io/?transport=polling&sid=${sid}&EIO=4`,
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "text/plain",
+                  },
+                },
+                (res) => {
+                  expect(res.statusCode).to.be(408);
+                  success(done, engine);
+                },
+              );
+
+              dataReq.write("partial data");
+              // Do not call .end() yet, wait for timeout
+            });
+        });
+      });
+
+      it("should not return 408 if request body is finished within the timeout", (done) => {
+        const engine = listen({ httpRequestBodyTimeout: 100 }, (port) => {
+          request
+            .get(`http://localhost:${port}/engine.io/`)
+            .query({ transport: "polling", EIO: 4 })
+            .end((err, res) => {
+              const sid = JSON.parse(res.text.substring(1)).sid;
+
+              request
+                .post(`http://localhost:${port}/engine.io/`)
+                .query({ transport: "polling", sid: sid, EIO: 4 })
+                .set("Content-Type", "text/plain")
+                .send("data")
+                .end((err, res) => {
+                  expect(res.status).to.be(200);
+                  success(done, engine);
+                });
+            });
+        });
+      });
+    });
   });
 
   describe("send", () => {

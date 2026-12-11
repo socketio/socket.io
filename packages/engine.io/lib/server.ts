@@ -81,6 +81,11 @@ export interface ServerOptions {
    */
   maxHttpBufferSize?: number;
   /**
+   * How many milliseconds to wait for an HTTP request body to be fully received.
+   * @default 30_000
+   */
+  httpRequestBodyTimeout?: number;
+  /**
    * A function that receives a given handshake or upgrade request as its first parameter,
    * and can decide whether to continue or not. The second argument is a function that needs
    * to be called with the decided information: fn(err, success), where success is a boolean
@@ -116,6 +121,11 @@ export interface ServerOptions {
    * @default true
    */
   httpCompression?: false | (ZlibOptions & { threshold: number });
+  /**
+   * The maximum number of chunks that can be buffered while reading an HTTP request body.
+   * @default 10_000
+   */
+  maxBufferedChunks?: number;
   /**
    * what WebSocket server implementation to use. Specified module must
    * conform to the ws interface (see ws module api docs).
@@ -177,6 +187,10 @@ function computeProtocolRevision(req: EngineRequest): number {
   return req._query.EIO === "4" ? 4 : 3; // 3rd revision by default
 }
 
+function onSocketError() {
+  this.destroy();
+}
+
 export abstract class BaseServer extends EventEmitter {
   public opts: ServerOptions;
 
@@ -210,6 +224,8 @@ export abstract class BaseServer extends EventEmitter {
         },
         cors: false,
         allowEIO3: false,
+        maxBufferedChunks: 10_000,
+        httpRequestBodyTimeout: 30_000,
       },
       opts,
     );
@@ -729,6 +745,7 @@ export class Server extends BaseServer {
       clientTracking: false,
       perMessageDeflate: this.opts.perMessageDeflate,
       maxPayload: this.opts.maxHttpBufferSize,
+      maxBufferedChunks: this.opts.maxBufferedChunks,
     });
 
     if (typeof this.ws.on === "function") {
@@ -782,7 +799,9 @@ export class Server extends BaseServer {
     return new transports[transportName](req, {
       perMessageDeflate: this.opts.perMessageDeflate,
       maxHttpBufferSize: this.opts.maxHttpBufferSize,
+      maxBufferedChunks: this.opts.maxBufferedChunks,
       httpCompression: this.opts.httpCompression,
+      httpRequestBodyTimeout: this.opts.httpRequestBodyTimeout,
     });
   }
 
@@ -844,6 +863,8 @@ export class Server extends BaseServer {
     socket: Duplex,
     upgradeHead: Buffer,
   ) {
+    socket.on("error", onSocketError);
+
     const engineRequest = req as EngineRequest;
 
     this.prepare(engineRequest);
@@ -1063,13 +1084,10 @@ function abortRequest(
  */
 
 function abortUpgrade(
-  socket,
-  errorCode,
+  socket: Duplex,
+  errorCode: number,
   errorContext: { message?: string } = {},
 ) {
-  socket.on("error", () => {
-    debug("ignoring error from closed connection");
-  });
   if (socket.writable) {
     const message = errorContext.message || Server.errorMessages[errorCode];
     const length = Buffer.byteLength(message);

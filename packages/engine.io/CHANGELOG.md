@@ -2,6 +2,7 @@
 
 | Version                      | Release date   | `ws` version |
 |------------------------------|----------------|--------------|
+| [6.6.13](#6613-2026-11-23)   | November 2026  | `^8.23.0`    |
 | [6.6.12](#6612-2026-11-19)   | November 2026  | `~8.21.0`    |
 | [6.6.11](#6611-2026-09-24)   | September 2026 | `~8.21.0`    |
 | [6.6.10](#6610-2026-09-03)   | September 2026 | `~8.21.0`    |
@@ -59,10 +60,42 @@ From the [3.x](https://github.com/socketio/engine.io/tree/3.x) branch:
 
 | Version                  | Release date  | `ws` version |
 |--------------------------|---------------|--------------|
+| [3.6.3](#363-2026-12-03) | December 2026 | `~7.5.14`    |
 | [3.6.2](#362-2024-06-18) | June 2024     | `~7.5.10`    |
 | [3.6.1](#361-2022-11-20) | November 2022 | `"`          |
 | [3.6.0](#360-2022-06-06) | June 2022     | `"`          |
 | [3.5.0](#350-2020-12-30) | December 2020 | `~7.4.2`     |
+
+## [3.6.3](https://github.com/socketio/socket.io/compare/engine.io%403.6.2...engine.io%403.6.3) (2026-12-03)
+
+### Bug Fixes
+
+* add error listener for upgrade socket earlier ([1b36316](https://github.com/socketio/socket.io/commit/1b36316641054dca64be2d0426e993688572e6fc))
+* bound polling request chunk buffering ([60e2e1d](https://github.com/socketio/socket.io/commit/60e2e1deeda065d33ad2da66cab16012cb2e651c))
+* catch errors when destroying invalid upgrades ([59fbf5b](https://github.com/socketio/socket.io/commit/59fbf5b5f7071262e1b7657c5add6f12ee6f4318))
+
+### Dependencies
+
+- [`ws@~7.5.14`](https://github.com/websockets/ws/releases/tag/7.5.14) ([diff](https://github.com/websockets/ws/compare/7.5.10...7.5.14))
+
+
+
+## [6.6.13](https://github.com/socketio/socket.io/compare/engine.io%406.6.12...engine.io%406.6.13) (2026-11-23)
+
+The `ws` dependency was bumped to `^8.23.0` following [GHSA-37g9-w4hg-h9qr](https://github.com/websockets/ws/security/advisories/GHSA-37g9-w4hg-h9qr).
+
+Note: the dependency range was updated from `~8.21.0` (only allowing patch-level updates) to `^8.23.0` (allowing compatible minor and patch updates) to include any future security fix.
+
+### Bug Fixes
+
+* add timeout for polling request bodies ([9adc438](https://github.com/socketio/socket.io/commit/9adc438d53231e544dc2f0007456bd1910f468c2))
+* bound polling request chunk buffering ([f0df289](https://github.com/socketio/socket.io/commit/f0df289212e6ff138723933e33db891796f4d3d1))
+
+### Dependencies
+
+- [`ws@^8.23.0`](https://github.com/websockets/ws/releases/tag/8.23.0) ([diff](https://github.com/websockets/ws/compare/8.21.0...8.23.0))
+
+
 
 ## [6.6.12](https://github.com/socketio/socket.io/compare/engine.io%406.6.11...engine.io%406.6.12) (2026-11-19)
 

@@ -120,19 +120,9 @@ export abstract class Polling extends Transport {
    * @protected
    */
   override doClose() {
-    const close = () => {
+    if (this.readyState === "open") {
       debug("writing close packet");
       this.write([{ type: "close" }]);
-    };
-
-    if ("open" === this.readyState) {
-      debug("transport open - closing");
-      close();
-    } else {
-      // in case we're trying to close while
-      // handshaking is in progress (GH-164)
-      debug("transport not open - deferring close");
-      this.once("open", close);
     }
   }
 
