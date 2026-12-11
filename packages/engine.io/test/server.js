@@ -1028,6 +1028,33 @@ describe("server", () => {
       });
     });
 
+    it("should pass the websocket close code and reason to the close event", (done) => {
+      const opts = { transports: ["websocket"] };
+      const engine = listen(opts, (port) => {
+        const socket = new ClientSocket(`ws://localhost:${port}`, {
+          transports: ["websocket"],
+        });
+        let total = 2;
+
+        engine.on("connection", (conn) => {
+          conn.on("close", (reason, description) => {
+            expect(reason).to.be("transport close");
+            expect(description).to.eql({ code: 4000, reason: "bye" });
+            --total || done();
+          });
+        });
+
+        socket.on("open", () => {
+          socket.transport.ws.close(4000, "bye");
+        });
+
+        socket.on("close", (reason) => {
+          expect(reason).to.be("transport close");
+          --total || done();
+        });
+      });
+    });
+
     it("should allow client reconnect after restarting (ws)", function (done) {
       if (process.env.EIO_WS_ENGINE === "uws") {
         return this.skip();
@@ -1569,7 +1596,7 @@ describe("server", () => {
       };
       const engine = listen(opts, (port) => {
         engine.on("connection", (conn) => {
-          conn.transport.on("close", done);
+          conn.transport.on("close", () => done());
         });
         const socket = new ClientSocket(`ws://localhost:${port}`, {
           transports: ["websocket"],
@@ -1588,7 +1615,7 @@ describe("server", () => {
       };
       const engine = listen(opts, (port) => {
         engine.on("connection", (conn) => {
-          conn.transport.on("close", done);
+          conn.transport.on("close", () => done());
         });
         const socket = new ClientSocket(`ws://localhost:${port}`, {
           transports: ["polling"],
@@ -1602,7 +1629,7 @@ describe("server", () => {
       const opts = { allowUpgrades: false, transports: ["websocket"] };
       const engine = listen(opts, (port) => {
         engine.on("connection", (conn) => {
-          conn.transport.on("close", done);
+          conn.transport.on("close", () => done());
         });
         const socket = new ClientSocket(`ws://localhost:${port}`, {
           transports: ["websocket"],
@@ -1618,7 +1645,7 @@ describe("server", () => {
       const engine = listen(opts, (port) => {
         engine.on("connection", (conn) => {
           conn.transport.closeTimeout = 100;
-          conn.transport.on("close", done);
+          conn.transport.on("close", () => done());
         });
         const socket = new ClientSocket(`ws://localhost:${port}`, {
           transports: ["polling"],
@@ -1633,7 +1660,7 @@ describe("server", () => {
       const engine = listen((port) => {
         engine.on("connection", (conn) => {
           conn.on("upgrading", (transport) => {
-            transport.on("close", done);
+            transport.on("close", () => done());
             conn.close();
           });
         });
@@ -1646,7 +1673,7 @@ describe("server", () => {
       const engine = listen(opts, (port) => {
         engine.on("connection", (conn) => {
           conn.on("upgrading", (transport) => {
-            transport.on("close", done);
+            transport.on("close", () => done());
           });
         });
         const socket = new ClientSocket(`ws://localhost:${port}`);

@@ -911,6 +911,25 @@ describe("socket", () => {
     });
   });
 
+  it("should pass the websocket close code and reason to the disconnect event", (done) => {
+    const io = new Server(0);
+    const clientSocket = createClient(io, "/", { transports: ["websocket"] });
+
+    io.on("connection", (socket) => {
+      socket.on("disconnect", (reason, description) => {
+        expect(reason).to.be("transport close");
+        expect(description).to.eql({ code: 4000, reason: "bye" });
+        success(done, io, clientSocket);
+      });
+    });
+
+    clientSocket.on("connect", () => {
+      // close the underlying WebSocket connection with a custom code
+      // @ts-ignore
+      clientSocket.io.engine.transport.ws.close(4000, "bye");
+    });
+  });
+
   it("should ignore a packet received after disconnection", (done) => {
     const io = new Server(0);
     const clientSocket = createClient(io);
