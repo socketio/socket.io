@@ -1,5 +1,6 @@
 import { Adapter, SessionAwareAdapter } from "../lib";
 import expect = require("expect.js");
+import { install, type InstalledClock } from "@sinonjs/fake-timers";
 
 describe("socket.io-adapter", () => {
   it("should add/remove sockets", () => {
@@ -550,6 +551,93 @@ describe("socket.io-adapter", () => {
       const session = await adapter.restoreSession("abc", "def");
 
       expect(session).to.be(null);
+    });
+
+    describe("cleanup timer", () => {
+      let clock: InstalledClock;
+      let adapter: SessionAwareAdapter;
+
+      const persistSession = (pid: string) =>
+        adapter.persistSession({ sid: "abc", pid, data: "ghi", rooms: ["r1"] });
+
+      const broadcast = () =>
+        adapter.broadcast(
+          { nsp: "/", type: 2, data: ["hello"] },
+          { rooms: new Set(), except: new Set() },
+        );
+
+      const storedItems = () => [
+        adapter["sessions"].size,
+        adapter["packets"].length,
+      ];
+
+      beforeEach(() => {
+        clock = install();
+        adapter = new SessionAwareAdapter({
+          server: {
+            encoder: {
+              encode(packet) {
+                return packet;
+              },
+            },
+            opts: {
+              connectionStateRecovery: {
+                maxDisconnectionDuration: 5000,
+              },
+            },
+          },
+        });
+      });
+
+      afterEach(() => clock.uninstall());
+
+      it("should only run while there is something to clean up", () => {
+        expect(clock.countTimers()).to.be(0);
+
+        persistSession("def");
+        broadcast();
+        expect(clock.countTimers()).to.be(1);
+
+        clock.tick(60_000);
+        expect(storedItems()).to.eql([0, 0]);
+        expect(clock.countTimers()).to.be(0);
+      });
+
+      it("should keep running until everything has expired", () => {
+        persistSession("def");
+        clock.tick(58_000);
+        broadcast();
+
+        clock.tick(2_000);
+        expect(storedItems()).to.eql([0, 1]);
+        expect(clock.countTimers()).to.be(1);
+
+        clock.tick(60_000);
+        expect(storedItems()).to.eql([0, 0]);
+        expect(clock.countTimers()).to.be(0);
+      });
+
+      it("should be stopped when the adapter is closed", () => {
+        persistSession("def");
+        broadcast();
+
+        adapter.close();
+        expect(clock.countTimers()).to.be(0);
+      });
+
+      it("should be started again when the adapter is reused after having been closed", () => {
+        persistSession("def");
+        broadcast();
+        adapter.close();
+
+        persistSession("jkl");
+        expect(storedItems()).to.eql([2, 1]);
+        expect(clock.countTimers()).to.be(1);
+
+        clock.tick(60_000);
+        expect(storedItems()).to.eql([0, 0]);
+        expect(clock.countTimers()).to.be(0);
+      });
     });
   });
 });
