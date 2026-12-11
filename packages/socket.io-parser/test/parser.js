@@ -117,6 +117,74 @@ describe("socket.io-parser", () => {
     }).to.throwException(/^too many attachments$/);
   });
 
+  it("allows overriding encodeAsString in a subclass", () => {
+    class CustomEncoder extends Encoder {
+      encodeAsString(obj) {
+        return super.encodeAsString(obj).replace('"hello"', '"HELLO"');
+      }
+    }
+
+    const encoder = new CustomEncoder();
+    const encodedPackets = encoder.encode({
+      type: PacketType.EVENT,
+      nsp: "/",
+      data: ["hello"],
+    });
+
+    expect(encodedPackets).to.eql(['2["HELLO"]']);
+  });
+
+  it("allows overriding decodeString in a subclass", () => {
+    let maxAttachments;
+    class CustomDecoder extends Decoder {
+      decodeString(str) {
+        maxAttachments = this.opts.maxAttachments;
+        return super.decodeString(str.replace("HELLO", "hello"));
+      }
+    }
+
+    const decoder = new CustomDecoder();
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["hello"]);
+        expect(maxAttachments).to.eql(10);
+        resolve();
+      });
+
+      decoder.add('2["HELLO"]');
+    });
+  });
+
+  it("allows subclassing the decoder to raise the attachments limit", () => {
+    class CustomDecoder extends Decoder {
+      constructor() {
+        super({ maxAttachments: 20 });
+      }
+    }
+
+    const encoder = new Encoder();
+    const decoder = new CustomDecoder();
+    const buffers = [];
+    for (let i = 0; i < 15; i++) {
+      buffers.push(Buffer.from([i]));
+    }
+    const encodedPackets = encoder.encode({
+      type: PacketType.EVENT,
+      nsp: "/",
+      data: ["hello", ...buffers],
+    });
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["hello", ...buffers]);
+        resolve();
+      });
+
+      encodedPackets.forEach((packet) => decoder.add(packet));
+    });
+  });
+
   it("decodes with a custom reviver", () => {
     const decoder = new Decoder((key, value) => {
       if (key === "a") {
