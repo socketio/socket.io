@@ -334,6 +334,144 @@ describe("engine.io-parser", () => {
         const packet = await reader.read();
         expect(packet.value).to.eql({ type: "error", data: "parser error" });
       });
+
+      it("should encode and decode an empty binary packet followed by another packet", async () => {
+        const encoder = createPacketEncoderStream();
+        const decoder = createPacketDecoderStream(1e6, "arraybuffer");
+
+        const pipePromise = encoder.readable.pipeTo(decoder.writable);
+
+        const writer = encoder.writable.getWriter();
+        const reader = decoder.readable.getReader();
+
+        writer.write({ type: "message", data: new Uint8Array(0) });
+        writer.write({ type: "message", data: new ArrayBuffer(0) });
+        writer.write({ type: "message", data: "after" });
+        writer.close();
+
+        const first = await reader.read();
+        expect(first.value.type).to.eql("message");
+        expect(first.value.data).to.be.an(ArrayBuffer);
+        expect(first.value.data.byteLength).to.eql(0);
+
+        const second = await reader.read();
+        expect(second.value.type).to.eql("message");
+        expect(second.value.data).to.be.an(ArrayBuffer);
+        expect(second.value.data.byteLength).to.eql(0);
+
+        const third = await reader.read();
+        expect(third.value).to.eql({ type: "message", data: "after" });
+
+        const end = await reader.read();
+        expect(end.done).to.be(true);
+        await pipePromise;
+      });
+
+      it("should decode consecutive empty binary packets in a single chunk", async () => {
+        const stream = createPacketDecoderStream(1e6, "arraybuffer");
+
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+
+        writer.write(Uint8Array.of(128, 128, 254, 0, 0, 1, 50));
+
+        for (let i = 0; i < 3; i++) {
+          const { value } = await reader.read();
+          expect(value.type).to.eql("message");
+          expect(value.data).to.be.an(ArrayBuffer);
+          expect(value.data.byteLength).to.eql(0);
+        }
+
+        const ping = await reader.read();
+        expect(ping.value).to.eql({ type: "ping" });
+      });
+
+      it("should ignore empty chunks without corrupting subsequent packets", async () => {
+        const stream = createPacketDecoderStream(1e6, "arraybuffer");
+
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+
+        writer.write(new Uint8Array(0));
+        writer.write(Uint8Array.of(3, 52));
+        writer.write(new Uint8Array(0));
+        writer.write(Uint8Array.of(97, 98));
+        writer.write(new Uint8Array(0));
+        writer.write(Uint8Array.of(1, 50));
+
+        const first = await reader.read();
+        expect(first.value).to.eql({ type: "message", data: "ab" });
+
+        const second = await reader.read();
+        expect(second.value).to.eql({ type: "ping" });
+      });
+
+      it("should check maxPayload against the decoded extended length", async () => {
+        const stream = createPacketDecoderStream(10, "arraybuffer");
+
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+
+        // 16-bit extended length = 5 (<= maxPayload 10)
+        writer.write(Uint8Array.of(126, 0, 5, 52, 49, 226, 130, 172));
+
+        const valid16 = await reader.read();
+        expect(valid16.value).to.eql({ type: "message", data: "1€" });
+
+        // 64-bit extended length = 1 (<= maxPayload 10)
+        writer.write(Uint8Array.of(127, 0, 0, 0, 0, 0, 0, 0, 1, 50));
+
+        const valid64 = await reader.read();
+        expect(valid64.value).to.eql({ type: "ping" });
+
+        // 16-bit extended length = 0 for plaintext is still invalid
+        writer.write(Uint8Array.of(126, 0, 0));
+
+        const invalid = await reader.read();
+        expect(invalid.value).to.eql({
+          type: "error",
+          data: "parser error",
+        });
+      });
+
+      it("should not decode subsequent chunks after a framing error", async () => {
+        const stream = createPacketDecoderStream(10, "arraybuffer");
+
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+
+        // Oversized header (11 > 10) followed by 11 payload bytes in a later chunk
+        writer.write(Uint8Array.of(11));
+        writer.write(Uint8Array.of(52, 49, 50, 51, 52, 53, 54, 55, 56, 57, 48));
+        writer.close();
+
+        const errorPacket = await reader.read();
+        expect(errorPacket.value).to.eql({
+          type: "error",
+          data: "parser error",
+        });
+
+        const end = await reader.read();
+        expect(end.done).to.be(true);
+
+        // Length > Number.MAX_SAFE_INTEGER followed by more bytes in a later chunk
+        const overflowStream = createPacketDecoderStream(1e6, "arraybuffer");
+        const overflowWriter = overflowStream.writable.getWriter();
+        const overflowReader = overflowStream.readable.getReader();
+
+        overflowWriter.write(Uint8Array.of(255, 1, 0, 0, 0, 0, 0, 0, 0));
+        overflowWriter.write(Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 1, 50));
+        overflowWriter.close();
+
+        const overflowError = await overflowReader.read();
+        expect(overflowError.value).to.eql({
+          type: "error",
+          data: "parser error",
+        });
+
+        const overflowEnd = await overflowReader.read();
+        expect(overflowEnd.done).to.be(true);
+      });
     });
   }
 });

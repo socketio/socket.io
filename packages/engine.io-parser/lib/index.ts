@@ -85,6 +85,9 @@ function totalLength(chunks: Uint8Array[]) {
 }
 
 function concatChunks(chunks: Uint8Array[], size: number) {
+  if (size === 0) {
+    return new Uint8Array(0);
+  }
   if (chunks[0].length === size) {
     return chunks.shift()!;
   }
@@ -121,9 +124,13 @@ export function createPacketDecoderStream(
   let state = State.READ_HEADER;
   let expectedLength = -1;
   let isBinary = false;
+  let hasError = false;
 
   return new TransformStream({
     transform(chunk: Uint8Array, controller) {
+      if (hasError || chunk.length === 0) {
+        return;
+      }
       chunks.push(chunk);
       while (true) {
         if (state === State.READ_HEADER) {
@@ -167,6 +174,8 @@ export function createPacketDecoderStream(
 
           if (n > Math.pow(2, 53 - 32) - 1) {
             // the maximum safe integer in JavaScript is 2^53 - 1
+            hasError = true;
+            chunks.length = 0;
             controller.enqueue(ERROR_PACKET);
             break;
           }
@@ -187,7 +196,12 @@ export function createPacketDecoderStream(
           state = State.READ_HEADER;
         }
 
-        if (expectedLength === 0 || expectedLength > maxPayload) {
+        if (
+          state === State.READ_PAYLOAD &&
+          ((!isBinary && expectedLength === 0) || expectedLength > maxPayload)
+        ) {
+          hasError = true;
+          chunks.length = 0;
           controller.enqueue(ERROR_PACKET);
           break;
         }
