@@ -2,6 +2,7 @@
 
 | Version                      | Release date   | `ws` version | Bundle size (UMD min+gzip) |
 |------------------------------|----------------|--------------|----------------------------|
+| [6.6.9](#669-2026-12-11)     | December 2026  | `^8.23.0`    | `9.0 KB`                   |
 | [6.6.8](#668-2026-11-10)     | November 2026  | `~8.21.0`    | `9.0 KB`                   |
 | [6.6.7](#667-2026-09-25)     | September 2026 | `~8.21.0`    | `9.0 KB`                   |
 | [6.6.6](#666-2026-06-16)     | June 2026      | `~8.21.0`    | `8.9 KB`                   |
@@ -64,6 +65,33 @@ From the [4.1.x](https://github.com/socketio/engine.io-client/tree/4.1.x) branch
 | Version                  | Release date | `ws` version | Bundle size (UMD min+gzip) |
 |--------------------------|--------------|--------------|----------------------------|
 | [4.1.4](#414-2021-05-05) | May 2021     | `"`          | `9.1 KB`                   |
+
+## [6.6.9](https://github.com/socketio/socket.io/compare/engine.io-client%406.6.8...engine.io-client%406.6.9) (2026-12-11)
+
+The `ws` dependency was bumped to `^8.23.0` following [GHSA-37g9-w4hg-h9qr](https://github.com/websockets/ws/security/advisories/GHSA-37g9-w4hg-h9qr).
+
+Note: the dependency range was updated from `~8.21.0` (only allowing patch-level updates) to `^8.23.0` (allowing compatible minor and patch updates) to include any future security fix.
+
+### Bug Fixes
+
+* **types:** add callback overload for send() and write() ([#5631](https://github.com/socketio/socket.io/issues/5631)) ([e83ee3a](https://github.com/socketio/socket.io/commit/e83ee3a21993432c835d3a4a1bf3328a9b838768))
+* **types:** fix the type of the perMessageDeflate option ([#5631](https://github.com/socketio/socket.io/issues/5631)) ([7be302d](https://github.com/socketio/socket.io/commit/7be302de87e94ce7f69ce4c80456a4515a568d11))
+* clamp the delay of the heartbeat timer ([#5609](https://github.com/socketio/socket.io/issues/5609)) ([5d18e25](https://github.com/socketio/socket.io/commit/5d18e2509c2bbaf5224360d4213ae8ccaa970155))
+* close the probe transport when the probe fails ([#5613](https://github.com/socketio/socket.io/issues/5613)) ([5c239ba](https://github.com/socketio/socket.io/commit/5c239baab401a87ae4e1a152b0a54fc6ce7ad488))
+* close the socket when close() is called in an upgrade listener ([#5596](https://github.com/socketio/socket.io/issues/5596)) ([2883439](https://github.com/socketio/socket.io/commit/2883439c6dc32691b2df5f943835c97e0a944f9e))
+* do not mutate the extraHeaders option ([#5593](https://github.com/socketio/socket.io/issues/5593)) ([545e984](https://github.com/socketio/socket.io/commit/545e9848500d6133c9a1cdb6fee87009d0150f9c))
+* don't mutate extraHeaders.cookie in the Node WebSocket transport ([#5640](https://github.com/socketio/socket.io/issues/5640)) ([4db67e8](https://github.com/socketio/socket.io/commit/4db67e814cc4b583a4f8e6db5cfa4ea00058862e))
+* fix race condition in socket.close() ([35f3856](https://github.com/socketio/socket.io/commit/35f3856e55e6acbf30da11b0f3634485abf65c82))
+* give Max-Age precedence over Expires in the Node.js cookie jar ([#5591](https://github.com/socketio/socket.io/issues/5591)) ([8e55e09](https://github.com/socketio/socket.io/commit/8e55e09a84646f123602953118e83822a2fd1a69))
+* parse cookie attributes separated by a semi-colon without a space ([#5639](https://github.com/socketio/socket.io/issues/5639)) ([e785643](https://github.com/socketio/socket.io/commit/e785643e18f67161c1e77fb84bfa28b141271e65))
+* respect maxPayload after an empty binary packet ([#5662](https://github.com/socketio/socket.io/issues/5662)) ([4e81277](https://github.com/socketio/socket.io/commit/4e812778806af1fac0fcd3f2d5a0747b988699fe))
+* send same-origin cookies with the fetch() transport ([#5607](https://github.com/socketio/socket.io/issues/5607)) ([09c6945](https://github.com/socketio/socket.io/commit/09c6945618e7a75a4ca7533136f6752200858821))
+* use the exact base64 length when merging packets ([#5605](https://github.com/socketio/socket.io/issues/5605)) ([ec10a64](https://github.com/socketio/socket.io/commit/ec10a643b42ed67c541eac3d69beca601835f3a7))
+
+### Dependencies
+
+- [`ws@^8.23.0`](https://github.com/websockets/ws/releases/tag/8.23.0) ([diff](https://github.com/websockets/ws/compare/8.21.0...8.23.0))
+
 
 ## [6.6.8](https://github.com/socketio/socket.io/compare/engine.io-client%406.6.7...engine.io-client%406.6.8) (2026-11-10)
 

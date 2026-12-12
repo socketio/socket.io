@@ -1,8 +1,9 @@
-const http = require("node:http");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
+const { createServer } = require("node:http");
+const { WebSocketServer } = require("ws");
 const { attach } = require("engine.io");
-const { Socket } = require("../");
+const { Socket, Fetch } = require("../");
 const { repeat } = require("./util");
 const expect = require("expect.js");
 const { parse } = require("../build/cjs/globals.node.js");
@@ -65,6 +66,28 @@ describe("node.js", () => {
     });
   });
 
+  it("should respect the maxPayload value after an empty binary packet", (done) => {
+    const socket = new Socket({ transports: ["polling"] });
+    socket.on("open", () => {
+      socket.send("first"); // sent right away, the next packets are buffered
+      socket.send(Buffer.alloc(0));
+      socket.send(repeat("a", 60));
+      socket.send(repeat("b", 60));
+
+      socket.on("close", (reason) => {
+        done(new Error(`unexpected close: ${reason}`));
+      });
+
+      socket.on("message", (data) => {
+        if (data === repeat("b", 60)) {
+          socket.off("close");
+          socket.close();
+          done();
+        }
+      });
+    });
+  });
+
   it("should send cookies with withCredentials: true", (done) => {
     const socket = new Socket("http://localhost:3000", {
       transports: ["polling"],
@@ -111,6 +134,75 @@ describe("node.js", () => {
     });
   });
 
+  it("should not close when pingInterval + pingTimeout is above the maximum timer delay", (done) => {
+    const httpServer = createServer();
+    const engine = attach(httpServer, {
+      pingInterval: 25000,
+      pingTimeout: 2147483647, // the maximum delay of setTimeout()
+    });
+
+    httpServer.listen(0, () => {
+      const socket = new Socket(
+        `http://localhost:${httpServer.address().port}`,
+        { transports: ["websocket"] },
+      );
+
+      socket.on("open", () => {
+        setTimeout(() => {
+          expect(socket.readyState).to.eql("open");
+          socket.close();
+          engine.close();
+          httpServer.close();
+          done();
+        }, 100);
+      });
+    });
+  });
+
+  describe("credentials mode of the fetch() transport", () => {
+    const originalFetch = globalThis.fetch;
+    let credentials;
+
+    beforeEach(() => {
+      credentials = [];
+      globalThis.fetch = (url, init) => {
+        credentials.push(init.credentials);
+        return originalFetch(url, init);
+      };
+    });
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    it("should send same-origin cookies with withCredentials: false", (done) => {
+      const socket = new Socket({
+        transports: [Fetch],
+        withCredentials: false,
+      });
+
+      socket.on("open", () => {
+        // like XMLHttpRequest, and unlike "omit", which drops the cookies of the page origin
+        expect(credentials).to.eql(["same-origin"]);
+        socket.close();
+        done();
+      });
+    });
+
+    it("should send cross-origin cookies with withCredentials: true", (done) => {
+      const socket = new Socket({
+        transports: [Fetch],
+        withCredentials: true,
+      });
+
+      socket.on("open", () => {
+        expect(credentials).to.eql(["include"]);
+        socket.close();
+        done();
+      });
+    });
+  });
+
   it("should not modify the extraHeaders option with withCredentials: true", (done) => {
     const extraHeaders = { foo: "bar" };
     const socket = new Socket("http://localhost:3000", {
@@ -120,6 +212,73 @@ describe("node.js", () => {
 
     socket.on("upgrade", () => {
       expect(extraHeaders).to.eql({ foo: "bar" });
+
+      socket.close();
+      done();
+    });
+  });
+
+  it("should close the probe transport when the probe fails", (done) => {
+    const httpServer = createServer((req, res) => {
+      if (req.method === "POST") {
+        return res.end("ok");
+      }
+      if (!new URL(req.url, "http://localhost").searchParams.has("sid")) {
+        return res.end(
+          '0{"sid":"abc","upgrades":["websocket"],"pingInterval":10000,"pingTimeout":5000,"maxPayload":1000000}',
+        );
+      }
+      // long-polling request: never answered
+    });
+
+    const wss = new WebSocketServer({ server: httpServer });
+
+    let upgradeErrorCount = 0;
+
+    wss.on("connection", (ws) => {
+      ws.on("message", (data) => {
+        if (data.toString() === "2probe") {
+          ws.send("3invalid"); // instead of "3probe"
+        }
+      });
+
+      ws.on("close", () => {
+        // the probe transport must be closed before the socket itself
+        expect(socket.readyState).to.eql("open");
+        expect(upgradeErrorCount).to.eql(1);
+
+        socket.close();
+        expect(upgradeErrorCount).to.eql(1);
+
+        wss.close();
+        httpServer.closeAllConnections();
+        httpServer.close();
+        done();
+      });
+    });
+
+    let socket;
+
+    httpServer.listen(0, () => {
+      socket = new Socket(`http://localhost:${httpServer.address().port}`);
+
+      socket.on("upgradeError", (err) => {
+        expect(err.message).to.eql("probe error");
+        expect(err.transport).to.eql("websocket");
+        upgradeErrorCount++;
+      });
+    });
+  });
+
+  it("should not modify an array of cookies in the extraHeaders option", (done) => {
+    const extraHeaders = { cookie: ["foo=bar"] };
+    const socket = new Socket("http://localhost:3000", {
+      withCredentials: true,
+      extraHeaders,
+    });
+
+    socket.on("upgrade", () => {
+      expect(extraHeaders).to.eql({ cookie: ["foo=bar"] });
 
       socket.close();
       done();
@@ -187,6 +346,20 @@ describe("cookie parsing", () => {
     });
   });
 
+  // RFC 6265, section 5.2: the attributes are split on every semi-colon,
+  // whether or not it is followed by a whitespace
+  it("should parse attributes separated by a semi-colon without a space", () => {
+    const cookie = parse("foo=bar;Max-Age=1000;Path=/");
+
+    const expected = Date.now() + 1000 * 1000;
+    expect(cookie.name).to.eql("foo");
+    expect(cookie.value).to.eql("bar");
+    expect(cookie.expires.getTime()).to.be.within(
+      expected - 1000,
+      expected + 1000,
+    );
+  });
+
   it("should parse a weird but valid cookie", () => {
     const cookieStr =
       "foo=bar=bar&foo=foo&John=Doe&Doe=John; Domain=.example.com; Path=/; HttpOnly; Secure";
@@ -242,6 +415,20 @@ describe("cookie expiry", () => {
     expect([...jar.cookies]).to.eql([]);
   });
 
+  it("should treat Max-Age=0 as an expired cookie even without a space after the semi-colon", () => {
+    const jar = new CookieJar();
+    jar.parseCookies(["foo=bar;Max-Age=0"]);
+
+    expect([...jar.cookies]).to.eql([]);
+  });
+
+  it("should parse attributes separated by a tab character", () => {
+    const jar = new CookieJar();
+    jar.parseCookies(["foo=bar;\tMax-Age=0"]);
+
+    expect([...jar.cookies]).to.eql([]);
+  });
+
   it("should keep a cookie with a Max-Age in the future", () => {
     const jar = new CookieJar();
     jar.parseCookies(["foo=bar; Max-Age=1000"]);
@@ -264,7 +451,7 @@ describe("close packet handling", () => {
 
   const startServer = (opts = {}) =>
     new Promise((resolve) => {
-      httpServer = http.createServer();
+      httpServer = createServer();
       engine = attach(httpServer, opts);
       httpServer.listen(0, () => {
         resolve(httpServer.address().port);

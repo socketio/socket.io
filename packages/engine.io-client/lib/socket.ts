@@ -22,6 +22,9 @@ const withEventListeners =
 
 const OFFLINE_EVENT_LISTENERS = [];
 
+// the maximum delay of setTimeout() (about 24.8 days), a larger value makes the timer fire immediately
+const MAX_TIMER_DELAY = 2147483647;
+
 if (withEventListeners) {
   // within a ServiceWorker, any event handler for the 'offline' event must be added on the initial evaluation of the
   // script, so we create one single event listener here which will forward the event to the socket instances
@@ -246,9 +249,9 @@ export interface SocketOptions {
 
   /**
    * parameters of the WebSocket permessage-deflate extension (see ws module api docs). Set to false to disable.
-   * @default false
+   * @default { threshold: 1024 }
    */
-  perMessageDeflate?: { threshold: number };
+  perMessageDeflate?: false | { threshold?: number };
 
   /**
    * The path to get our client file from, in the case of the server
@@ -647,6 +650,7 @@ export class Socket extends Emitter<
           const err = new Error("probe error");
           // @ts-ignore
           err.transport = transport.name;
+          freezeTransport();
           this.emitReserved("upgradeError", err);
         }
       });
@@ -731,6 +735,10 @@ export class Socket extends Emitter<
    * @private
    */
   protected onOpen() {
+    if (this.readyState === "closing" && this.writeBuffer.length === 0) {
+      debug("socket was closed before handshake completed, closing now");
+      return this._doClose();
+    }
     debug("socket open");
     this.readyState = "open";
     Socket.priorWebsocketSuccess = "websocket" === this.transport.name;
@@ -819,7 +827,10 @@ export class Socket extends Emitter<
    */
   private _resetPingTimeout() {
     this.clearTimeoutFn(this._pingTimeoutTimer);
-    const delay = this._pingInterval + this._pingTimeout;
+    const delay = Math.min(
+      this._pingInterval + this._pingTimeout,
+      MAX_TIMER_DELAY,
+    );
     this._pingTimeoutTime = Date.now() + delay;
     this._pingTimeoutTimer = this.setTimeoutFn(() => {
       this._onClose("ping timeout");
@@ -934,7 +945,13 @@ export class Socket extends Emitter<
    * @param {Function} fn - callback function.
    * @return {Socket} for chaining.
    */
-  public write(msg: RawData, options?: WriteOptions, fn?: () => void) {
+  public write(msg: RawData, fn?: () => void): this;
+  public write(msg: RawData, options?: WriteOptions, fn?: () => void): this;
+  public write(
+    msg: RawData,
+    options?: WriteOptions | (() => void),
+    fn?: () => void,
+  ) {
     this._sendPacket("message", msg, options, fn);
     return this;
   }
@@ -947,7 +964,13 @@ export class Socket extends Emitter<
    * @param {Function} fn - callback function.
    * @return {Socket} for chaining.
    */
-  public send(msg: RawData, options?: WriteOptions, fn?: () => void) {
+  public send(msg: RawData, fn?: () => void): this;
+  public send(msg: RawData, options?: WriteOptions, fn?: () => void): this;
+  public send(
+    msg: RawData,
+    options?: WriteOptions | (() => void),
+    fn?: () => void,
+  ) {
     this._sendPacket("message", msg, options, fn);
     return this;
   }
@@ -964,7 +987,7 @@ export class Socket extends Emitter<
   private _sendPacket(
     type: PacketType,
     data?: RawData,
-    options?: WriteOptions,
+    options?: WriteOptions | (() => void),
     fn?: () => void,
   ) {
     if ("function" === typeof data) {
@@ -974,7 +997,7 @@ export class Socket extends Emitter<
 
     if ("function" === typeof options) {
       fn = options;
-      options = null;
+      options = {};
     }
 
     if ("closing" === this.readyState || "closed" === this.readyState) {
@@ -999,16 +1022,10 @@ export class Socket extends Emitter<
    * Closes the connection.
    */
   public close() {
-    const close = () => {
-      this._onClose("forced close");
-      debug("socket closing - telling transport to close");
-      this.transport.close();
-    };
-
     const cleanupAndClose = () => {
       this.off("upgrade", cleanupAndClose);
       this.off("upgradeError", cleanupAndClose);
-      close();
+      this._doClose();
     };
 
     const waitForUpgrade = () => {
@@ -1018,6 +1035,7 @@ export class Socket extends Emitter<
     };
 
     if ("opening" === this.readyState || "open" === this.readyState) {
+      const wasOpening = this.readyState === "opening";
       this.readyState = "closing";
 
       if (this.writeBuffer.length) {
@@ -1025,17 +1043,28 @@ export class Socket extends Emitter<
           if (this.upgrading) {
             waitForUpgrade();
           } else {
-            close();
+            this._doClose();
           }
         });
       } else if (this.upgrading) {
         waitForUpgrade();
+      } else if (wasOpening) {
+        debug("deferring close until handshake completes");
       } else {
-        close();
+        this._doClose();
       }
     }
 
     return this;
+  }
+
+  /**
+   * Internal close logic - closes the transport and notifies listeners.
+   *
+   * @private
+   */
+  private _doClose() {
+    this._onClose("forced close");
   }
 
   /**
@@ -1046,6 +1075,11 @@ export class Socket extends Emitter<
   private _onError(err: Error) {
     debug("socket error %j", err);
     Socket.priorWebsocketSuccess = false;
+
+    if (this.readyState === "closing") {
+      debug("socket was closed before handshake errored, closing now");
+      return this._doClose();
+    }
 
     if (
       this.opts.tryAllTransports &&

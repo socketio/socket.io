@@ -1,5 +1,5 @@
 /*!
- * Engine.IO v6.6.8
+ * Engine.IO v6.6.9
  * (c) 2014-2026 Guillermo Rauch
  * Released under the MIT License.
  */
@@ -705,15 +705,15 @@
       obj.clearTimeoutFn = globalThisShim.clearTimeout.bind(globalThisShim);
     }
   }
-  // base64 encoded buffers are about 33% bigger (https://en.wikipedia.org/wiki/Base64)
-  var BASE64_OVERHEAD = 1.33;
   // we could also have used `new Blob([obj]).size`, but it isn't supported in IE9
   function byteLength(obj) {
+    var _a;
     if (typeof obj === "string") {
       return utf8Length(obj);
     }
-    // arraybuffer or blob
-    return Math.ceil((obj.byteLength || obj.size) * BASE64_OVERHEAD);
+    // arraybuffer or blob, which are base64 encoded with HTTP long-polling: each group of 3 bytes gives 4 characters,
+    // and the last group is padded (https://en.wikipedia.org/wiki/Base64)
+    return Math.ceil(((_a = obj.byteLength) !== null && _a !== void 0 ? _a : obj.size) / 3) * 4;
   }
   function utf8Length(str) {
     var c = 0,
@@ -1675,21 +1675,11 @@
      * @protected
      */;
     _proto.doClose = function doClose() {
-      var _this4 = this;
-      var close = function close() {
+      if (this.readyState === "open") {
         debug$4("writing close packet");
-        _this4.write([{
+        this.write([{
           type: "close"
         }]);
-      };
-      if ("open" === this.readyState) {
-        debug$4("transport open - closing");
-        close();
-      } else {
-        // in case we're trying to close while
-        // handshaking is in progress (GH-164)
-        debug$4("transport not open - deferring close");
-        this.once("open", close);
       }
     }
     /**
@@ -1699,12 +1689,12 @@
      * @protected
      */;
     _proto.write = function write(packets) {
-      var _this5 = this;
+      var _this4 = this;
       this.writable = false;
       encodePayload(packets, function (data) {
-        _this5.doWrite(data, function () {
-          _this5.writable = true;
-          _this5.emitReserved("drain");
+        _this4.doWrite(data, function () {
+          _this4.writable = true;
+          _this4.emitReserved("drain");
         });
       });
     }
@@ -2037,7 +2027,7 @@
       // React Native only supports the 'headers' option, and will print a warning if anything else is passed
       var opts = isReactNative ? {} : pick(this.opts, "agent", "perMessageDeflate", "pfx", "key", "passphrase", "cert", "ca", "ciphers", "rejectUnauthorized", "localAddress", "protocolVersion", "origin", "maxPayload", "family", "checkServerIdentity");
       if (this.opts.extraHeaders) {
-        opts.headers = this.opts.extraHeaders;
+        opts.headers = _extends({}, this.opts.extraHeaders);
       }
       try {
         this.ws = this.createSocket(uri, protocols, opts);
@@ -2335,6 +2325,8 @@
   var debug = debugModule("engine.io-client:socket"); // debug()
   var withEventListeners = typeof addEventListener === "function" && typeof removeEventListener === "function";
   var OFFLINE_EVENT_LISTENERS = [];
+  // the maximum delay of setTimeout() (about 24.8 days), a larger value makes the timer fire immediately
+  var MAX_TIMER_DELAY = 2147483647;
   if (withEventListeners) {
     // within a ServiceWorker, any event handler for the 'offline' event must be added on the initial evaluation of the
     // script, so we create one single event listener here which will forward the event to the socket instances
@@ -2570,9 +2562,9 @@
               transport.send([{
                 type: "upgrade"
               }]);
+              _this4.upgrading = false;
               _this4.emitReserved("upgrade", transport);
               transport = null;
-              _this4.upgrading = false;
               _this4.flush();
             });
           } else {
@@ -2580,6 +2572,7 @@
             var err = new Error("probe error");
             // @ts-ignore
             err.transport = transport.name;
+            freezeTransport();
             _this4.emitReserved("upgradeError", err);
           }
         });
@@ -2645,6 +2638,10 @@
      * @private
      */;
     _proto.onOpen = function onOpen() {
+      if (this.readyState === "closing" && this.writeBuffer.length === 0) {
+        debug("socket was closed before handshake completed, closing now");
+        return this._doClose();
+      }
       debug("socket open");
       this.readyState = "open";
       Socket.priorWebsocketSuccess = "websocket" === this.transport.name;
@@ -2720,7 +2717,7 @@
     _proto._resetPingTimeout = function _resetPingTimeout() {
       var _this5 = this;
       this.clearTimeoutFn(this._pingTimeoutTimer);
-      var delay = this._pingInterval + this._pingTimeout;
+      var delay = Math.min(this._pingInterval + this._pingTimeout, MAX_TIMER_DELAY);
       this._pingTimeoutTime = Date.now() + delay;
       this._pingTimeoutTimer = this.setTimeoutFn(function () {
         _this5._onClose("ping timeout");
@@ -2810,27 +2807,11 @@
         }, this.setTimeoutFn);
       }
       return hasExpired;
-    }
-    /**
-     * Sends a message.
-     *
-     * @param {String} msg - message.
-     * @param {Object} options.
-     * @param {Function} fn - callback function.
-     * @return {Socket} for chaining.
-     */;
+    };
     _proto.write = function write(msg, options, fn) {
       this._sendPacket("message", msg, options, fn);
       return this;
-    }
-    /**
-     * Sends a message. Alias of {@link Socket#write}.
-     *
-     * @param {String} msg - message.
-     * @param {Object} options.
-     * @param {Function} fn - callback function.
-     * @return {Socket} for chaining.
-     */;
+    };
     _proto.send = function send(msg, options, fn) {
       this._sendPacket("message", msg, options, fn);
       return this;
@@ -2851,7 +2832,7 @@
       }
       if ("function" === typeof options) {
         fn = options;
-        options = null;
+        options = {};
       }
       if ("closing" === this.readyState || "closed" === this.readyState) {
         return;
@@ -2873,15 +2854,10 @@
      */;
     _proto.close = function close() {
       var _this7 = this;
-      var close = function close() {
-        _this7._onClose("forced close");
-        debug("socket closing - telling transport to close");
-        _this7.transport.close();
-      };
       var cleanupAndClose = function cleanupAndClose() {
         _this7.off("upgrade", cleanupAndClose);
         _this7.off("upgradeError", cleanupAndClose);
-        close();
+        _this7._doClose();
       };
       var waitForUpgrade = function waitForUpgrade() {
         // wait for upgrade to finish since we can't send packets while pausing a transport
@@ -2889,22 +2865,33 @@
         _this7.once("upgradeError", cleanupAndClose);
       };
       if ("opening" === this.readyState || "open" === this.readyState) {
+        var wasOpening = this.readyState === "opening";
         this.readyState = "closing";
         if (this.writeBuffer.length) {
           this.once("drain", function () {
             if (_this7.upgrading) {
               waitForUpgrade();
             } else {
-              close();
+              _this7._doClose();
             }
           });
         } else if (this.upgrading) {
           waitForUpgrade();
+        } else if (wasOpening) {
+          debug("deferring close until handshake completes");
         } else {
-          close();
+          this._doClose();
         }
       }
       return this;
+    }
+    /**
+     * Internal close logic - closes the transport and notifies listeners.
+     *
+     * @private
+     */;
+    _proto._doClose = function _doClose() {
+      this._onClose("forced close");
     }
     /**
      * Called upon transport error
@@ -2914,6 +2901,10 @@
     _proto._onError = function _onError(err) {
       debug("socket error %j", err);
       Socket.priorWebsocketSuccess = false;
+      if (this.readyState === "closing") {
+        debug("socket was closed before handshake errored, closing now");
+        return this._doClose();
+      }
       if (this.opts.tryAllTransports && this.transports.length > 1 && this.readyState === "opening") {
         debug("trying next transport");
         this.transports.shift();
