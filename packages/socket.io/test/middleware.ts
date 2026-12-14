@@ -52,6 +52,271 @@ describe("middleware", () => {
     });
   });
 
+  it("should pass errors thrown synchronously", (done) => {
+    const io = new Server(0);
+
+    io.use((socket, next) => {
+      throw new Error("Authentication error");
+    });
+    io.use((socket, next) => {
+      done(new Error("nope"));
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      done(new Error("nope"));
+    });
+    socket.on("connect_error", (err) => {
+      expect(err.message).to.be("Authentication error");
+
+      success(done, io, socket);
+    });
+  });
+
+  it("should pass errors from a rejected promise", (done) => {
+    const io = new Server(0);
+
+    io.use(async (socket, next) => {
+      throw new Error("Authentication error");
+    });
+    io.use((socket, next) => {
+      done(new Error("nope"));
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      done(new Error("nope"));
+    });
+    socket.on("connect_error", (err) => {
+      expect(err.message).to.be("Authentication error");
+
+      success(done, io, socket);
+    });
+  });
+
+  it("should fail when a promise is rejected without a reason", (done) => {
+    const io = new Server(0);
+
+    io.use(() => Promise.reject());
+    io.use((socket, next) => {
+      done(new Error("nope"));
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      done(new Error("nope"));
+    });
+    socket.on("connect_error", (err) => {
+      expect(err.message).to.be("middleware failure");
+
+      success(done, io, socket);
+    });
+  });
+
+  it("should pass errors from a rejected thenable", (done) => {
+    const io = new Server(0);
+
+    io.use(() => ({
+      then(_resolve: () => void, reject: (err: Error) => void) {
+        const err = new Error("Authentication error");
+        // @ts-ignore
+        err.data = { a: "b", c: 3 };
+        reject(err);
+      },
+    }));
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      done(new Error("nope"));
+    });
+    socket.on("connect_error", (err) => {
+      expect(err.message).to.be("Authentication error");
+      // @ts-ignore
+      expect(err.data).to.eql({ a: "b", c: 3 });
+
+      success(done, io, socket);
+    });
+  });
+
+  it("should work with an async middleware", (done) => {
+    const io = new Server(0);
+
+    io.use(async (socket, next) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      next();
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      success(done, io, socket);
+    });
+  });
+
+  it("should not call the next middleware when the promise resolves", (done) => {
+    const io = new Server(0);
+
+    io.use(async () => {});
+    io.use((socket, next) => {
+      done(new Error("nope"));
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      done(new Error("nope"));
+    });
+
+    setTimeout(() => {
+      success(done, io, socket);
+    }, 100);
+  });
+
+  it("should ignore an error thrown after next()", (done) => {
+    const io = new Server(0);
+    const onUnhandledRejection = (reason) => done(reason);
+    process.on("unhandledRejection", onUnhandledRejection);
+
+    let run = 0;
+    io.use((socket, next) => {
+      next();
+      throw new Error("after next()");
+    });
+    io.use((socket, next) => {
+      run++;
+      next();
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      process.off("unhandledRejection", onUnhandledRejection);
+      expect(run).to.be(1);
+
+      success(done, io, socket);
+    });
+  });
+
+  it("should ignore an error thrown after next(err)", (done) => {
+    const io = new Server(0);
+    const onUnhandledRejection = (reason) => done(reason);
+    process.on("unhandledRejection", onUnhandledRejection);
+
+    io.use((socket, next) => {
+      next(new Error("Authentication error"));
+      throw new Error("after next(err)");
+    });
+    io.use((socket, next) => {
+      done(new Error("nope"));
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      done(new Error("nope"));
+    });
+    socket.on("connect_error", (err) => {
+      process.off("unhandledRejection", onUnhandledRejection);
+      expect(err.message).to.be("Authentication error");
+
+      success(done, io, socket);
+    });
+  });
+
+  it("should ignore a rejection after next()", (done) => {
+    const io = new Server(0);
+    const onUnhandledRejection = (reason) => done(reason);
+    process.on("unhandledRejection", onUnhandledRejection);
+
+    io.use(async (socket, next) => {
+      next();
+      throw new Error("after next()");
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      process.off("unhandledRejection", onUnhandledRejection);
+
+      success(done, io, socket);
+    });
+  });
+
+  it("should ignore next() when it is called twice", (done) => {
+    const io = new Server(0);
+
+    let run = 0;
+    let connections = 0;
+    io.use((socket, next) => {
+      next();
+      next();
+    });
+    io.use((socket, next) => {
+      run++;
+      next();
+    });
+    io.on("connection", () => {
+      connections++;
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      setTimeout(() => {
+        expect(run).to.be(1);
+        expect(connections).to.be(1);
+
+        success(done, io, socket);
+      }, 50);
+    });
+  });
+
+  it("should ignore next() when it is called after an error was thrown", (done) => {
+    const io = new Server(0);
+
+    io.use((socket, next) => {
+      setTimeout(() => next(), 10);
+      throw new Error("Authentication error");
+    });
+    io.use((socket, next) => {
+      done(new Error("nope"));
+    });
+    io.on("connection", () => {
+      done(new Error("nope"));
+    });
+
+    const socket = createClient(io);
+    socket.on("connect", () => {
+      done(new Error("nope"));
+    });
+    socket.on("connect_error", (err) => {
+      expect(err.message).to.be("Authentication error");
+
+      setTimeout(() => {
+        success(done, io, socket);
+      }, 50);
+    });
+  });
+
+  it("should accept new connections after an error was thrown", (done) => {
+    const io = new Server(0);
+
+    let count = 0;
+    io.use(async (socket, next) => {
+      if (count++ === 0) {
+        throw new Error("Authentication error");
+      }
+      next();
+    });
+
+    const socket1 = createClient(io, "/", { multiplex: false });
+    socket1.on("connect", () => {
+      done(new Error("nope"));
+    });
+    socket1.on("connect_error", (err) => {
+      expect(err.message).to.be("Authentication error");
+
+      const socket2 = createClient(io, "/", { multiplex: false });
+      socket2.on("connect", () => {
+        success(done, io, socket1, socket2);
+      });
+    });
+  });
+
   it("should pass an object", (done) => {
     const io = new Server(0);
 
