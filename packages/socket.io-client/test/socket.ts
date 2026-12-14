@@ -168,6 +168,25 @@ describe("socket", () => {
   });
 
   describe("query option", () => {
+    it("should not carry a URL query over to another connection using the same options", () => {
+      return wrap((done) => {
+        const opts = { forceNew: true };
+        const first = io(BASE_URL + "/?room=one", opts);
+
+        first.emit("getHandshake", ({ query }) => {
+          first.disconnect();
+          expect(query.room).to.be("one");
+
+          const second = io(BASE_URL + "/", opts);
+          second.emit("getHandshake", (handshake) => {
+            second.disconnect();
+            expect(handshake.query.room).to.be(undefined);
+            done();
+          });
+        });
+      });
+    });
+
     it("should accept an object (default namespace)", () => {
       return wrap((done) => {
         const socket = io(BASE_URL + "/", {

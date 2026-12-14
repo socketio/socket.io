@@ -24,6 +24,17 @@ describe("connection", () => {
     socket.disconnect();
   });
 
+  it("should keep URL queries local to a manager when autoConnect is disabled", () => {
+    const opts = { forceNew: true, autoConnect: false };
+    const first = io(BASE_URL + "/?room=one", opts);
+    const second = io(BASE_URL + "/", opts);
+
+    expect(first.io.opts.query).to.eql({ room: "one" });
+    expect(second.io.opts.query).to.be(undefined);
+    first.disconnect();
+    second.disconnect();
+  });
+
   it("should start two connections with same path", () => {
     const s1 = io(BASE_URL + "/");
     const s2 = io(BASE_URL + "/");

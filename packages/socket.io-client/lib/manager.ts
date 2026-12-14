@@ -163,7 +163,8 @@ export class Manager<
       opts = uri;
       uri = undefined;
     }
-    opts = opts || {};
+    // Engine.IO writes connection-specific URL fields into these options.
+    opts = { ...opts };
 
     opts.path = opts.path || "/socket.io";
     this.opts = opts;
