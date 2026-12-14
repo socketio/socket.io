@@ -73,6 +73,21 @@ describe('Emitter', function(){
 
       calls.should.eql([ 'one', 1 ]);
     })
+
+    it('should only run once when an earlier listener emits the same event', function(){
+      var emitter = new Emitter;
+      var calls = [];
+
+      emitter.on('foo', function(val){
+        if (val === 'outer') emitter.emit('foo', 'inner');
+      });
+      emitter.once('foo', function(val){
+        calls.push(val);
+      });
+
+      emitter.emit('foo', 'outer');
+      calls.should.eql([ 'inner' ]);
+    })
   })
 
   describe('.off(event, fn)', function(){

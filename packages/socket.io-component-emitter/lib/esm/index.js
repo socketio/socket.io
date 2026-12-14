@@ -51,7 +51,12 @@ Emitter.prototype.addEventListener = function(event, fn){
  */
 
 Emitter.prototype.once = function(event, fn){
+  var fired = false;
+
   function on() {
+    // A nested emit can reach this listener before the outer emit does.
+    if (fired) return;
+    fired = true;
     this.off(event, on);
     fn.apply(this, arguments);
   }
