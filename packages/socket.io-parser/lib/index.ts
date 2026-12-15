@@ -53,7 +53,9 @@ export class Encoder {
    *
    * @param {function} replacer - custom replacer to pass down to JSON.parse
    */
-  constructor(private replacer?: (this: any, key: string, value: any) => any) {}
+  constructor(
+    protected replacer?: (this: any, key: string, value: any) => any,
+  ) {}
   /**
    * Encode a packet as a single string if non-binary, or as a
    * buffer sequence, depending on packet type.
@@ -83,7 +85,7 @@ export class Encoder {
    * Encode packet as string.
    */
 
-  private encodeAsString(obj: Packet) {
+  protected encodeAsString(obj: Packet) {
     // first is type
     let str = "" + obj.type;
 
@@ -121,7 +123,7 @@ export class Encoder {
    * a list of buffers.
    */
 
-  private encodeAsBinary(obj: Packet) {
+  protected encodeAsBinary(obj: Packet) {
     const deconstruction = deconstructPacket(obj);
     const pack = this.encodeAsString(deconstruction.packet);
     const buffers = deconstruction.buffers;
@@ -156,7 +158,7 @@ export interface DecoderOptions {
  */
 export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
   private reconstructor: BinaryReconstructor;
-  private opts: Required<DecoderOptions>;
+  protected opts: Required<DecoderOptions>;
 
   /**
    * Decoder constructor
@@ -217,7 +219,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
    * @param {String} str
    * @return {Object} packet
    */
-  private decodeString(str): Packet {
+  protected decodeString(str): Packet {
     let i = 0;
     // look up type
     const p: any = {
@@ -290,7 +292,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
     return p;
   }
 
-  private tryParse(str) {
+  protected tryParse(str) {
     try {
       return JSON.parse(str, this.opts.reviver);
     } catch (e) {
@@ -298,7 +300,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
     }
   }
 
-  private static isPayloadValid(type: PacketType, payload: any): boolean {
+  protected static isPayloadValid(type: PacketType, payload: any): boolean {
     switch (type) {
       case PacketType.CONNECT:
         return isObject(payload);
