@@ -68,4 +68,21 @@ describe("parseuri", function () {
 
     expect(() => parseuri(repeat("a", 8001))).to.throwError("URI too long");
   });
+
+  it("should not treat brackets in the path or query as an IPv6 host", function () {
+    const withQuery = parseuri("http://localhost:3000/?filter[]=a");
+    expect(withQuery.host).to.be("localhost");
+    expect(withQuery.port).to.be("3000");
+    expect(withQuery.query).to.be("filter[]=a");
+
+    const withPath = parseuri("https://example.com:8443/foo[bar]?room[0]=a");
+    expect(withPath.host).to.be("example.com");
+    expect(withPath.port).to.be("8443");
+    expect(withPath.path).to.be("/foo[bar]");
+
+    const ipv6WithQuery = parseuri("http://[2001::7334:a]:80/?filter[]=a");
+    expect(ipv6WithQuery.host).to.be("2001::7334:a");
+    expect(ipv6WithQuery.port).to.be("80");
+    expect(ipv6WithQuery.query).to.be("filter[]=a");
+  });
 });

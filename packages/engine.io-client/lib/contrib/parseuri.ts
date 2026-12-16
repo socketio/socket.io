@@ -28,11 +28,27 @@ export function parse(str: string) {
         throw "URI too long";
     }
 
-    const src = str,
-        b = str.indexOf('['),
-        e = str.indexOf(']');
+    const src = str;
 
-    if (b != -1 && e != -1) {
+    // Only a bracketed host (an IPv6 literal) needs the colon-escaping below.
+    // Brackets elsewhere, e.g. in a "?filter[]=a" query, are not part of the
+    // host and must not trigger it, or the host gets truncated.
+    const scheme = /^(?:https?|wss?):\/\//.exec(str);
+    const authorityStart = scheme ? scheme[0].length : 0;
+    let authorityEnd = str.length;
+    for (const separator of ['/', '?', '#']) {
+        const index = str.indexOf(separator, authorityStart);
+        if (index != -1 && index < authorityEnd) {
+            authorityEnd = index;
+        }
+    }
+    const userInfoEnd = str.lastIndexOf('@', authorityEnd - 1);
+    const hostStart = userInfoEnd >= authorityStart ? userInfoEnd + 1 : authorityStart;
+    const b = str[hostStart] === '[' ? hostStart : -1;
+    const e = b != -1 ? str.indexOf(']', b) : -1;
+    const isBracketedHost = b != -1 && e != -1 && e < authorityEnd;
+
+    if (isBracketedHost) {
         str = str.substring(0, b) + str.substring(b, e).replace(/:/g, ';') + str.substring(e, str.length);
     }
 
@@ -44,7 +60,7 @@ export function parse(str: string) {
         uri[parts[i]] = m[i] || '';
     }
 
-    if (b != -1 && e != -1) {
+    if (isBracketedHost) {
         uri.source = src;
         uri.host = uri.host.substring(1, uri.host.length - 1).replace(/;/g, ':');
         uri.authority = uri.authority.replace('[', '').replace(']', '').replace(/;/g, ':');
