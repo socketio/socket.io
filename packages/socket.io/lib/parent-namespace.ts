@@ -115,7 +115,9 @@ export class ParentNamespace<
 class ParentBroadcastAdapter extends Adapter {
   broadcast(packet: any, opts: BroadcastOptions) {
     this.nsp.children.forEach((nsp) => {
-      nsp.adapter.broadcast(packet, opts);
+      // clone the packet, as the adapter may mutate it (e.g. by appending
+      // the connection state recovery offset to packet.data)
+      nsp.adapter.broadcast({ ...packet, data: [...packet.data] }, opts);
     });
   }
 }
