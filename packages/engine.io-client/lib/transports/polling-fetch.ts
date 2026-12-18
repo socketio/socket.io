@@ -11,17 +11,17 @@ import { Polling } from "./polling.js";
  */
 export class Fetch extends Polling {
   override doPoll() {
+    const onError = (err: Error) => this.onError("fetch read error", err);
+
     this._fetch()
       .then((res) => {
         if (!res.ok) {
           return this.onError("fetch read error", res.status, res);
         }
 
-        res.text().then((data) => this.onData(data));
+        res.text().then((data) => this.onData(data), onError);
       })
-      .catch((err) => {
-        this.onError("fetch read error", err);
-      });
+      .catch(onError);
   }
 
   override doWrite(data: string, callback: () => void) {
