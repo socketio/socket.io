@@ -1,3 +1,13 @@
+## [3.4.6](https://github.com/socketio/socket.io/compare/socket.io-parser%403.4.5...socket.io-parser%403.4.6) (2026-12-18)
+
+### Bug Fixes
+
+* add a maximum number of payload elements ([4c5dd0a](https://github.com/socketio/socket.io/commit/4c5dd0a414ab100eb5062994e4c9a2594985bd45))
+* add maxBinaryDepth limit for binary packets ([30d0ced](https://github.com/socketio/socket.io/commit/30d0cedf1af1adcd0550d1d498304ab432bdb7dd))
+* reject invalid EVENT and ACK packets without data ([fbd63c8](https://github.com/socketio/socket.io/commit/fbd63c89832851b6219bd5c53c3497efe57dd51a))
+
+
+
 ## [3.4.5](https://github.com/socketio/socket.io-parser/compare/3.4.4...3.4.5) (2026-07-15)
 
 
