@@ -1,4 +1,5 @@
 import { isBinary } from "./is-binary.js";
+import { BinaryAttachment, Packet } from "./types.js";
 
 /**
  * Replaces every Buffer | ArrayBuffer | Blob | File in packet with a numbered placeholder.
@@ -8,8 +9,8 @@ import { isBinary } from "./is-binary.js";
  * @public
  */
 
-export function deconstructPacket(packet) {
-  const buffers = [];
+export function deconstructPacket(packet: Packet) {
+  const buffers: BinaryAttachment[] = [];
   const packetData = packet.data;
   const pack = packet;
   pack.data = _deconstructPacket(packetData, buffers);
@@ -17,7 +18,11 @@ export function deconstructPacket(packet) {
   return { packet: pack, buffers: buffers };
 }
 
-function _deconstructPacket(data, buffers, toJSON?) {
+function _deconstructPacket(
+  data: any,
+  buffers: BinaryAttachment[],
+  toJSON?: boolean,
+) {
   if (!data) return data;
 
   if (isBinary(data)) {
@@ -34,7 +39,7 @@ function _deconstructPacket(data, buffers, toJSON?) {
     if (data.toJSON && typeof data.toJSON === "function" && !toJSON) {
       return _deconstructPacket(data.toJSON(), buffers, true);
     }
-    const newData = {};
+    const newData: Record<string, unknown> = {};
     for (const key in data) {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
         newData[key] = _deconstructPacket(data[key], buffers);
@@ -54,13 +59,13 @@ function _deconstructPacket(data, buffers, toJSON?) {
  * @public
  */
 
-export function reconstructPacket(packet, buffers) {
+export function reconstructPacket(packet: Packet, buffers: BinaryAttachment[]) {
   packet.data = _reconstructPacket(packet.data, buffers);
   delete packet.attachments; // no longer useful
   return packet;
 }
 
-function _reconstructPacket(data, buffers) {
+function _reconstructPacket(data: any, buffers: BinaryAttachment[]) {
   if (!data) return data;
 
   if (data && data._placeholder === true) {

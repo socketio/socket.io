@@ -1,3 +1,4 @@
+import { PacketType, Packet, BinaryAttachment } from "./types.js";
 import { Emitter } from "@socket.io/component-emitter";
 import { deconstructPacket, reconstructPacket } from "./binary.js";
 import { isBinary, hasBinary } from "./is-binary.js";
@@ -25,23 +26,7 @@ const RESERVED_EVENTS = [
 
 export const protocol: number = 5;
 
-export enum PacketType {
-  CONNECT,
-  DISCONNECT,
-  EVENT,
-  ACK,
-  CONNECT_ERROR,
-  BINARY_EVENT,
-  BINARY_ACK,
-}
-
-export interface Packet {
-  type: PacketType;
-  nsp: string;
-  data?: any;
-  id?: number;
-  attachments?: number;
-}
+export { PacketType, Packet };
 
 /**
  * A socket.io Encoder instance
@@ -156,9 +141,9 @@ export interface DecoderOptions {
  *
  * @return {Object} decoder
  */
-export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
-  private reconstructor: BinaryReconstructor;
-  protected opts: Required<DecoderOptions>;
+export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
+  private reconstructor: BinaryReconstructor | null = null;
+  protected opts: DecoderOptions & { maxAttachments: number };
 
   /**
    * Decoder constructor
@@ -219,7 +204,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
    * @param {String} str
    * @return {Object} packet
    */
-  protected decodeString(str): Packet {
+  protected decodeString(str: string): Packet {
     let i = 0;
     // look up type
     const p: any = {
@@ -238,6 +223,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
       const start = i + 1;
       while (str.charAt(++i) !== "-" && i != str.length) {}
       const buf = str.substring(start, i);
+      // @ts-expect-error
       if (buf != Number(buf) || str.charAt(i) !== "-") {
         throw new Error("Illegal attachments");
       }
@@ -265,10 +251,12 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
 
     // look up id
     const next = str.charAt(i + 1);
+    // @ts-expect-error
     if ("" !== next && Number(next) == next) {
       const start = i + 1;
       while (++i) {
         const c = str.charAt(i);
+        // @ts-expect-error
         if (null == c || Number(c) != c) {
           --i;
           break;
@@ -292,7 +280,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
     return p;
   }
 
-  protected tryParse(str) {
+  protected tryParse(str: string) {
     try {
       return JSON.parse(str, this.opts.reviver);
     } catch (e) {
@@ -343,10 +331,10 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
  */
 
 class BinaryReconstructor {
-  private reconPack;
-  private buffers: Array<Buffer | ArrayBuffer> = [];
+  private reconPack: Packet;
+  private buffers: BinaryAttachment[] = [];
 
-  constructor(readonly packet: Packet) {
+  constructor(packet: Packet) {
     this.reconPack = packet;
   }
 
@@ -358,7 +346,7 @@ class BinaryReconstructor {
    * @return {null | Object} returns null if more binary data is expected or
    *   a reconstructed packet object if all buffers have been received.
    */
-  public takeBinaryData(binData) {
+  public takeBinaryData(binData: BinaryAttachment) {
     this.buffers.push(binData);
     if (this.buffers.length === this.reconPack.attachments) {
       // done with buffer list
@@ -373,7 +361,7 @@ class BinaryReconstructor {
    * Cleans up binary packet reconstruction variables.
    */
   public finishedReconstruction() {
-    this.reconPack = null;
+    this.reconPack = null as any;
     this.buffers = [];
   }
 }
