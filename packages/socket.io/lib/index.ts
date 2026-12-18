@@ -759,6 +759,25 @@ export class Server<
   }
 
   /**
+   * All the namespaces created on this server, keyed by namespace name.
+   *
+   * This includes the default namespace (`"/"`) and any dynamically created
+   * child namespaces. The returned map is the live registry, so it should
+   * not be mutated directly.
+   *
+   * @example
+   * for (const [name, namespace] of io.namespaces) {
+   *   console.log(name, namespace.sockets.size);
+   * }
+   */
+  public get namespaces(): Map<
+    string,
+    Namespace<ListenEvents, EmitEvents, ServerSideEvents, SocketData>
+  > {
+    return this._nsps;
+  }
+
+  /**
    * Looks up a namespace.
    *
    * @example

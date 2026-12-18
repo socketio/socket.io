@@ -15,6 +15,29 @@ describe("namespaces", () => {
     expect(io.sockets).to.be.a(Namespace);
   });
 
+  it("should be accessible through .namespaces", () => {
+    const io = new Server();
+    expect(io.namespaces).to.be.a(Map);
+    expect(io.namespaces.get("/")).to.be(io.sockets);
+
+    io.of("/admin");
+    expect(io.namespaces.has("/admin")).to.be(true);
+    expect(io.namespaces.get("/admin")!.name).to.be("/admin");
+    expect(io.namespaces.size).to.be(2);
+  });
+
+  it("should include dynamically created child namespaces in .namespaces", (done) => {
+    const io = new Server(0);
+
+    io.of(/^\/dynamic-\d+$/).on("connection", (socket) => {
+      expect(socket.nsp.name).to.be("/dynamic-101");
+      expect(io.namespaces.has("/dynamic-101")).to.be(true);
+      success(done, io, clientSocket);
+    });
+
+    const clientSocket = createClient(io, "/dynamic-101");
+  });
+
   it("should be aliased", () => {
     const io = new Server();
     expect(io.use).to.be.a("function");
