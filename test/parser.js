@@ -101,6 +101,15 @@ describe('parser', function(){
     isInvalidPayload('2[{"toString":"foo"}]');
     isInvalidPayload('2[true,"foo"]');
     isInvalidPayload('2[null,"bar"]');
+    isInvalidPayload("2");
+    isInvalidPayload("2/");
+    isInvalidPayload("2 ");
+    isInvalidPayload("2 []");
+    isInvalidPayload("2[");
+    isInvalidPayload('2,"');
+    isInvalidPayload("2,123");
+    isInvalidPayload("3");
+    isInvalidPayload("3 ");
 
     function isInvalidAttachmentCount (str) {
       expect(() => new parser.Decoder().add(str)).to.throwException(

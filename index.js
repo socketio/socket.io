@@ -341,13 +341,12 @@ function decodeString(str, maxAttachments, maxPayloadElements) {
   }
 
   // look up json data
-  if (str.charAt(++i)) {
-    var payload = tryParse(str.substr(i));
-    if (isPayloadValid(p.type, payload, maxPayloadElements)) {
-      p.data = payload;
-    } else {
-      throw new Error("invalid payload");
-    }
+  if (++i < str.length) {
+    p.data = tryParse(str.substring(i));
+  }
+
+  if (!isPayloadValid(p.type, p.data, maxPayloadElements)) {
+    throw new Error("invalid payload");
   }
 
   debug('decoded %s as %j', str, p);
@@ -358,14 +357,14 @@ function tryParse(str) {
   try {
     return JSON.parse(str);
   } catch(e){
-    return false;
+    return undefined;
   }
 }
 
 function isPayloadValid(type, payload, maxPayloadElements) {
   switch (type) {
     case 0: // CONNECT
-      return typeof payload === "object";
+      return payload === undefined || typeof payload === "object";
     case 1: // DISCONNECT
       return payload === undefined;
     case 4: // ERROR
