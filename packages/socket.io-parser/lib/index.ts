@@ -41,7 +41,7 @@ export class Encoder {
   /**
    * Encoder constructor
    *
-   * @param {function} replacer - custom replacer to pass down to JSON.parse
+   * @param {function} replacer - custom replacer to pass down to JSON.stringify()
    */
   constructor(
     protected replacer?: (this: any, key: string, value: any) => any,
