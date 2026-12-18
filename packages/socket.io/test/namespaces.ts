@@ -769,6 +769,62 @@ describe("namespaces", () => {
       io.close();
     });
 
+    it("should broadcast with acknowledgement to the child namespaces", (done) => {
+      const io = new Server(0);
+      const dynamicNsp = io.of(/^\/dynamic-\d+$/);
+      let serverConnections = 0;
+      dynamicNsp.on("connection", (socket) => {
+        socket.join("some-room");
+        if (++serverConnections === 2) {
+          dynamicNsp
+            .to("some-room")
+            .timeout(1000)
+            .emit("hello", "world", (err, responses) => {
+              expect(err).to.be(null);
+              expect(responses.sort()).to.eql(["one", "two"]);
+              success(done, io, client1, client2);
+            });
+        }
+      });
+      const client1 = createClient(io, "/dynamic-101");
+      const client2 = createClient(io, "/dynamic-102");
+      client1.on("hello", (value, callback) => {
+        expect(value).to.be("world");
+        callback("one");
+      });
+      client2.on("hello", (value, callback) => {
+        expect(value).to.be("world");
+        callback("two");
+      });
+    });
+
+    it("should not append the recovery offset more than once when broadcasting to the child namespaces", (done) => {
+      const io = new Server(0, { connectionStateRecovery: {} });
+      const dynamicNsp = io.of(/^\/dynamic-\d+$/);
+      let serverConnections = 0;
+      dynamicNsp.on("connection", (socket) => {
+        socket.join("some-room");
+        if (++serverConnections === 2) {
+          dynamicNsp.to("some-room").emit("hello", "world");
+        }
+      });
+      const client1 = createClient(io, "/dynamic-101");
+      const client2 = createClient(io, "/dynamic-102");
+      const partialDone = createPartialDone(
+        2,
+        successFn(done, io, client1, client2),
+      );
+      const onHello = (...args) => {
+        // the value, followed by a single offset for connection state recovery
+        expect(args.length).to.be(2);
+        expect(args[0]).to.be("world");
+        expect(args[1]).to.be.a("string");
+        partialDone();
+      };
+      client1.on("hello", onHello);
+      client2.on("hello", onHello);
+    });
+
     it("should throw an error when a RegExp with global flag is passed to io.of()", () => {
       const io = new Server();
       expect(() => {
