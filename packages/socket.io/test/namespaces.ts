@@ -556,6 +556,47 @@ describe("namespaces", () => {
       });
     });
 
+    it("should not leak the connection state recovery offset to other child namespaces", (done) => {
+      const io = new Server(0, {
+        connectionStateRecovery: {},
+      });
+      const socket1 = createClient(io, "/dynamic-101");
+      const socket2 = createClient(io, "/dynamic-102");
+      const received: any[][] = [];
+      const partialDone = createPartialDone(2, () => {
+        socket1.close();
+        socket2.close();
+        io.close();
+        try {
+          expect(received.length).to.eql(2);
+          received.forEach((args) => {
+            expect(args.length).to.eql(2);
+            expect(args[0]).to.eql("world");
+          });
+          done();
+        } catch (err) {
+          done(err);
+        }
+      });
+
+      let connected = 0;
+      const dynamicNsp = io.of(/^\/dynamic-\d+$/).on("connect", (socket) => {
+        socket.join("some-room");
+        if (++connected === 2) {
+          dynamicNsp.to("some-room").emit("hello", "world");
+        }
+      });
+
+      socket1.on("hello", (...args) => {
+        received.push(args);
+        partialDone();
+      });
+      socket2.on("hello", (...args) => {
+        received.push(args);
+        partialDone();
+      });
+    });
+
     it("should allow connections to dynamic namespaces with a function", (done) => {
       const io = new Server(0);
       const socket = createClient(io, "/dynamic-101");
