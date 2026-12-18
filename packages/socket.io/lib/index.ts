@@ -31,7 +31,7 @@ import * as parser from "socket.io-parser";
 import type { Encoder } from "socket.io-parser";
 import debugModule from "debug";
 import { Socket } from "./socket";
-import { DisconnectReason } from "./socket-types";
+import { DisconnectDescription, DisconnectReason } from "./socket-types";
 import type { BroadcastOperator, RemoteSocket } from "./broadcast-operator";
 import {
   EventsMap,
@@ -1208,6 +1208,7 @@ module.exports.Socket = Socket;
 
 export {
   Socket,
+  DisconnectDescription,
   DisconnectReason,
   ServerOptions,
   Namespace,

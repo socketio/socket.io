@@ -24,6 +24,21 @@ export type EngineRequest = IncomingMessage & {
   };
 };
 
+/**
+ * Additional details about a transport close, when the underlying
+ * transport provides them (currently only the WebSocket transport).
+ */
+export interface TransportCloseDescription {
+  /**
+   * The WebSocket close code (see RFC 6455 section 7.4)
+   */
+  code?: number;
+  /**
+   * The WebSocket close reason
+   */
+  reason?: string;
+}
+
 export interface TransportOptions {
   perMessageDeflate?: PerMessageDeflateOptions;
   maxHttpBufferSize?: number;
@@ -181,11 +196,12 @@ export abstract class Transport extends EventEmitter {
   /**
    * Called upon transport close.
    *
+   * @param {Object} description - optional details about the close
    * @protected
    */
-  protected onClose() {
+  protected onClose(description?: TransportCloseDescription) {
     this.readyState = "closed";
-    this.emit("close");
+    this.emit("close", description);
   }
 
   /**

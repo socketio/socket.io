@@ -18,9 +18,34 @@ export type DisconnectReason =
   | "client namespace disconnect"
   | "server namespace disconnect";
 
+/**
+ * Additional details about a disconnection, when available.
+ *
+ * For a `transport close` disconnection over WebSocket, this contains the
+ * WebSocket close code and reason sent by the client.
+ */
+export type DisconnectDescription =
+  | Error
+  | {
+      /**
+       * The WebSocket close code (see RFC 6455 section 7.4)
+       */
+      code?: number;
+      /**
+       * The WebSocket close reason
+       */
+      reason?: string;
+    };
+
 export interface SocketReservedEventsMap {
-  disconnect: (reason: DisconnectReason, description?: any) => void;
-  disconnecting: (reason: DisconnectReason, description?: any) => void;
+  disconnect: (
+    reason: DisconnectReason,
+    description?: DisconnectDescription,
+  ) => void;
+  disconnecting: (
+    reason: DisconnectReason,
+    description?: DisconnectDescription,
+  ) => void;
   error: (err: Error) => void;
 }
 

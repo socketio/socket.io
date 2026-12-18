@@ -22,7 +22,9 @@ export class WebSocket extends Transport {
       debug('received "%s"', message);
       super.onData(message);
     });
-    this.socket.once("close", this.onClose.bind(this));
+    this.socket.once("close", (code: number, reason: Buffer) => {
+      this.onClose({ code, reason: reason?.toString() });
+    });
     this.socket.on("error", this.onError.bind(this));
     this.writable = true;
   }
