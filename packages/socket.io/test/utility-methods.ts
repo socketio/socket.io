@@ -6,7 +6,7 @@ import expect from "expect.js";
 import type { AddressInfo } from "net";
 
 import "./support/util";
-import { createPartialDone } from "./support/util";
+import { createPartialDone, waitFor } from "./support/util";
 
 const SOCKETS_COUNT = 3;
 
@@ -51,12 +51,14 @@ describe("utility methods", () => {
         );
       }
 
-      serverSockets = [];
-      io.on("connection", (socket: Socket) => {
-        serverSockets.push(socket);
-        if (serverSockets.length === SOCKETS_COUNT) {
-          done();
-        }
+      Promise.all(
+        clientSockets.map((clientSocket) => waitFor(clientSocket, "connect")),
+      ).then(() => {
+        // the clients might not connect in the order they were created
+        serverSockets = clientSockets.map(
+          (clientSocket) => io.of("/").sockets.get(clientSocket.id!)!,
+        );
+        done();
       });
     });
   });

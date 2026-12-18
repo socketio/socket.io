@@ -91,7 +91,9 @@ describe("messaging many", () => {
       expect(a).to.be("b");
       socket1.emit("finish");
     });
-    socket2.emit("broadcast");
+    waitFor(socket1, "connect").then(() => {
+      socket2.emit("broadcast");
+    });
     socket2.on("a", () => {
       done(new Error("done"));
     });
@@ -151,9 +153,11 @@ describe("messaging many", () => {
     socket1.on("a", partialDone);
     socket2.on("b", partialDone);
 
-    socket1.emit("join", "woot");
-    socket1.emit("join", "test");
-    socket2.emit("join", "third", () => {
+    Promise.all([
+      socket1.emitWithAck("join", "woot"),
+      socket1.emitWithAck("join", "test"),
+      socket2.emitWithAck("join", "third"),
+    ]).then(() => {
       socket2.emit("emit");
     });
 
@@ -181,9 +185,11 @@ describe("messaging many", () => {
       successFn(done, io, socket1, socket2, socket3),
     );
 
-    socket1.emit("join", "woot");
-    socket2.emit("join", "test");
-    socket3.emit("join", "test", () => {
+    Promise.all([
+      socket1.emitWithAck("join", "woot"),
+      socket2.emitWithAck("join", "test"),
+      socket3.emitWithAck("join", "test"),
+    ]).then(() => {
       socket3.emit("broadcast");
     });
 
@@ -224,9 +230,11 @@ describe("messaging many", () => {
       successFn(done, io, socket1, socket2, socket3),
     );
 
-    socket1.emit("join", "woot");
-    socket2.emit("join", "test");
-    socket3.emit("join", "test", () => {
+    Promise.all([
+      socket1.emitWithAck("join", "woot"),
+      socket2.emitWithAck("join", "test"),
+      socket3.emitWithAck("join", "test"),
+    ]).then(() => {
       socket3.emit("broadcast");
     });
 
@@ -343,7 +351,10 @@ describe("messaging many", () => {
       });
     });
 
-    socket2.on("connect", () => {
+    Promise.all([
+      waitFor(socket1, "connect"),
+      waitFor(socket2, "connect"),
+    ]).then(() => {
       socket3.emit("exclude", socket2.id);
     });
   });
@@ -372,7 +383,10 @@ describe("messaging many", () => {
       });
     });
 
-    socket2.emit("join", "room1", () => {
+    Promise.all([
+      waitFor(socket1, "connect"),
+      socket2.emitWithAck("join", "room1"),
+    ]).then(() => {
       socket3.emit("broadcast");
     });
   });
