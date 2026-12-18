@@ -406,6 +406,23 @@ describe("namespaces", () => {
     socket.on("disconnect", successFn(done, io, socket));
   });
 
+  it("should close a client when the namespace middleware never calls next()", (done) => {
+    const io = new Server(0, {
+      connectTimeout: 10,
+    });
+
+    io.of("/test").use(() => {
+      // do not call next()
+    });
+    io.of("/test").on("connection", () => {
+      done(new Error("should not connect"));
+    });
+
+    const socket = createClient(io, "/test");
+
+    socket.on("disconnect", successFn(done, io, socket));
+  });
+
   it("should exclude a specific socket when emitting", (done) => {
     const io = new Server(0);
 
