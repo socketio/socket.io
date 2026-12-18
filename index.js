@@ -10,6 +10,12 @@ var isArray = require('isarray');
 var isBuf = require('./is-buffer');
 
 /**
+ * Maximum number of elements in EVENT and ACK packet payloads.
+ */
+
+var MAX_PAYLOAD_ELEMENTS = 100;
+
+/**
  * Protocol version.
  *
  * @api public
@@ -223,6 +229,7 @@ function Decoder(opts) {
   opts = opts || {};
   this.opts = {
     maxAttachments: opts.maxAttachments || 10,
+    maxPayloadElements: opts.maxPayloadElements || MAX_PAYLOAD_ELEMENTS,
   };
 }
 
@@ -246,7 +253,7 @@ Decoder.prototype.add = function(obj) {
     if (this.reconstructor) {
       throw new Error("got plaintext data when reconstructing a packet");
     }
-    packet = decodeString(obj, this.opts.maxAttachments);
+    packet = decodeString(obj, this.opts.maxAttachments, this.opts.maxPayloadElements);
     if (exports.BINARY_EVENT === packet.type || exports.BINARY_ACK === packet.type) { // binary packet's json
       this.reconstructor = new BinaryReconstructor(packet);
     } else { // non-binary full packet
@@ -272,11 +279,12 @@ Decoder.prototype.add = function(obj) {
  *
  * @param {String} str
  * @param {Number} maxAttachments - the maximum number of binary attachments
+ * @param {Number} maxPayloadElements - the maximum number of payload elements
  * @return {Object} packet
  * @api private
  */
 
-function decodeString(str, maxAttachments) {
+function decodeString(str, maxAttachments, maxPayloadElements) {
   var i = 0;
   // look up type
   var p = {
@@ -335,7 +343,7 @@ function decodeString(str, maxAttachments) {
   // look up json data
   if (str.charAt(++i)) {
     var payload = tryParse(str.substr(i));
-    if (isPayloadValid(p.type, payload)) {
+    if (isPayloadValid(p.type, payload, maxPayloadElements)) {
       p.data = payload;
     } else {
       throw new Error("invalid payload");
@@ -354,7 +362,7 @@ function tryParse(str) {
   }
 }
 
-function isPayloadValid(type, payload) {
+function isPayloadValid(type, payload, maxPayloadElements) {
   switch (type) {
     case 0: // CONNECT
       return typeof payload === "object";
@@ -366,11 +374,12 @@ function isPayloadValid(type, payload) {
     case 5: // BINARY_EVENT
       return (
         isArray(payload) &&
-        (typeof payload[0] === "string" || typeof payload[0] === "number")
+        (typeof payload[0] === "string" || typeof payload[0] === "number") &&
+        payload.length <= maxPayloadElements
       );
     case 3: // ACK
     case 6: // BINARY_ACK
-      return isArray(payload);
+      return isArray(payload) && payload.length <= maxPayloadElements;
   }
 }
 

@@ -124,4 +124,53 @@ describe('parser', function(){
       );
     }).to.throwException(/^too many attachments$/);
   });
+
+  it("throws an error when receiving too many arguments in EVENT packet", () => {
+    const decoder = new parser.Decoder({ maxPayloadElements: 2 });
+
+    expect(() => {
+      decoder.add('2["event", "arg1", "arg2", "arg3"]');
+    }).to.throwException(/^invalid payload$/);
+  });
+
+  it("throws an error when receiving too many arguments in ACK packet", () => {
+    const decoder = new parser.Decoder({ maxPayloadElements: 2 });
+
+    expect(() => {
+      decoder.add('31["arg1", "arg2", "arg3"]');
+    }).to.throwException(/^invalid payload$/);
+  });
+
+  it("allows receiving arguments up to the maxPayloadElements limit", () => {
+    const decoder = new parser.Decoder({ maxPayloadElements: 3 });
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["event", "arg1", "arg2"]);
+        resolve();
+      });
+
+      decoder.add('2["event", "arg1", "arg2"]');
+    });
+  });
+
+  it("allows subclassing the decoder to raise the arguments limit", () => {
+    class CustomDecoder extends parser.Decoder {
+      constructor() {
+        super({ maxPayloadElements: 20 });
+      }
+    }
+
+    const decoder = new CustomDecoder();
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["event", "arg1", "arg2", "arg3", "arg4"]);
+        resolve();
+      });
+
+      decoder.add('2["event", "arg1", "arg2", "arg3", "arg4"]');
+    });
+  });
+
 });
