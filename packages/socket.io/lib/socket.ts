@@ -33,6 +33,7 @@ import {
   RESERVED_EVENTS,
   SocketReservedEventsMap,
 } from "./socket-types";
+import { runMiddleware } from "./middleware";
 
 const debug = debugModule("socket.io:socket");
 
@@ -866,7 +867,7 @@ export class Socket<
     const fns = this.fns.slice(0);
 
     function run(i: number) {
-      fns[i](event, (err) => {
+      runMiddleware(fns[i], event, (err) => {
         // upon error, short-circuit
         if (err) return fn(err);
 

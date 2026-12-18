@@ -19,6 +19,7 @@ import type { Client } from "./client";
 import debugModule from "debug";
 import type { Adapter, Room, SocketId } from "socket.io-adapter";
 import { BroadcastOperator } from "./broadcast-operator";
+import { runMiddleware } from "./middleware";
 
 const debug = debugModule("socket.io:namespace");
 
@@ -242,7 +243,7 @@ export class Namespace<
     const fns = this._fns.slice(0);
 
     function run(i: number) {
-      fns[i](socket, (err) => {
+      runMiddleware(fns[i], socket, (err) => {
         // upon error, short-circuit
         if (err) return fn(err);
 
