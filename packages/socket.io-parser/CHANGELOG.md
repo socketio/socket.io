@@ -30,6 +30,7 @@ From the [3.4.x](https://github.com/socketio/socket.io/tree/socket.io-parser/3.4
 
 | Version                  | Release date   |
 |--------------------------|----------------|
+| [3.4.6](#346-2026-12-18) | December 2026  |
 | [3.4.5](#345-2026-07-15) | July 2026      |
 | [3.4.4](#344-2026-03-17) | March 2026     |
 | [3.4.3](#343-2023-05-22) | May 2023       |
@@ -48,6 +49,16 @@ From the [3.3.x](https://github.com/socketio/socket.io/tree/socket.io-parser/3.3
 | [3.3.2](#332-2021-01-09) | January 2021   |
 | [3.3.1](#331-2020-09-30) | September 2020 |
 | [3.3.0](#330-2018-11-07) | November 2018  |
+
+## [3.4.6](https://github.com/socketio/socket.io/compare/socket.io-parser%403.4.5...socket.io-parser%403.4.6) (2026-12-18)
+
+### Bug Fixes
+
+* add a maximum number of payload elements ([4c5dd0a](https://github.com/socketio/socket.io/commit/4c5dd0a414ab100eb5062994e4c9a2594985bd45))
+* add maxBinaryDepth limit for binary packets ([30d0ced](https://github.com/socketio/socket.io/commit/30d0cedf1af1adcd0550d1d498304ab432bdb7dd))
+* reject invalid EVENT and ACK packets without data ([fbd63c8](https://github.com/socketio/socket.io/commit/fbd63c89832851b6219bd5c53c3497efe57dd51a))
+
+
 
 ## [4.2.8](https://github.com/socketio/socket.io/compare/socket.io-parser%404.2.7...socket.io-parser%404.2.8) (2026-12-18)
 
