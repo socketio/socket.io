@@ -1,4 +1,5 @@
 import { Server } from "..";
+import { Adapter } from "socket.io-adapter";
 import expect from "expect.js";
 import {
   createClient,
@@ -570,6 +571,67 @@ describe("messaging many", () => {
 
         success(done, io, socket1, socket2, socket3);
       });
+  });
+
+  it("should broadcast locally and expect acknowledgements when serverCount() > 1", (done) => {
+    let serverCountCalls = 0;
+
+    class MultiServerAdapter extends Adapter {
+      override serverCount(): Promise<number> {
+        serverCountCalls++;
+        return Promise.resolve(3);
+      }
+    }
+
+    const io = new Server(0, { adapter: MultiServerAdapter });
+    const socket1 = createClient(io, "/", { multiplex: false });
+    const socket2 = createClient(io, "/", { multiplex: false });
+
+    socket1.on("some event", (cb) => {
+      cb(1);
+    });
+
+    socket2.on("some event", (cb) => {
+      cb(2);
+    });
+
+    Promise.all([
+      waitFor(socket1, "connect"),
+      waitFor(socket2, "connect"),
+    ]).then(() => {
+      io.local.timeout(200).emit("some event", (err, responses) => {
+        expect(err).to.be(null);
+        expect(responses).to.have.length(2);
+        expect(responses).to.contain(1, 2);
+        expect(serverCountCalls).to.be(0);
+
+        success(done, io, socket1, socket2);
+      });
+    });
+  });
+
+  it("should broadcast locally with emitWithAck when 0 clients match and serverCount() > 1", async () => {
+    let serverCountCalls = 0;
+
+    class MultiServerAdapter extends Adapter {
+      override serverCount(): Promise<number> {
+        serverCountCalls++;
+        return Promise.resolve(3);
+      }
+    }
+
+    const io = new Server(0, { adapter: MultiServerAdapter });
+
+    try {
+      const responses = await io.local
+        .to("room123")
+        .timeout(200)
+        .emitWithAck("some event");
+      expect(responses).to.eql([]);
+      expect(serverCountCalls).to.be(0);
+    } finally {
+      io.close();
+    }
   });
 
   it("should precompute the WebSocket frame when broadcasting", (done) => {

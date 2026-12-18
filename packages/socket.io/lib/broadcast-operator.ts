@@ -300,7 +300,10 @@ export class BroadcastOperator<EmitEvents extends EventsMap, SocketData>
       },
     );
 
-    this.adapter.serverCount().then((serverCount) => {
+    const serverCountPromise = this.flags.local
+      ? Promise.resolve(1)
+      : this.adapter.serverCount();
+    serverCountPromise.then((serverCount) => {
       expectedServerCount = serverCount;
       checkCompleteness();
     });
