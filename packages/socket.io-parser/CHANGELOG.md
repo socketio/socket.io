@@ -2,6 +2,7 @@
 
 | Version                      | Release date   |
 |------------------------------|----------------|
+| [4.2.8](#428-2026-12-18)     | December 2026  |
 | [4.2.7](#427-2026-07-15)     | July 2026      |
 | [4.2.6](#426-2026-03-17)     | March 2026     |
 | [4.2.5](#425-2025-12-23)     | December 2025  |
@@ -47,6 +48,17 @@ From the [3.3.x](https://github.com/socketio/socket.io/tree/socket.io-parser/3.3
 | [3.3.2](#332-2021-01-09) | January 2021   |
 | [3.3.1](#331-2020-09-30) | September 2020 |
 | [3.3.0](#330-2018-11-07) | November 2018  |
+
+## [4.2.8](https://github.com/socketio/socket.io/compare/socket.io-parser%404.2.7...socket.io-parser%404.2.8) (2026-12-18)
+
+### Bug Fixes
+
+* add a maximum number of payload elements ([6b11bf4](https://github.com/socketio/socket.io/commit/6b11bf4ba6e12a21c335e21c81ffa1c7105d047f))
+* add maxBinaryDepth limit for binary packets ([402d592](https://github.com/socketio/socket.io/commit/402d592519bcc35e7f4e03602891a115af81a481))
+* allow extending Encoder and Decoder from a subclass ([#5666](https://github.com/socketio/socket.io/pull/5666)) ([8adf144](https://github.com/socketio/socket.io/commit/8adf14490f0495126ce0fc9ac8594141c3c8f7f0))
+* reject fractional placeholder index in binary packets ([#5677](https://github.com/socketio/socket.io/pull/5677)) ([f68c134](https://github.com/socketio/socket.io/commit/f68c134d9e10ff7d10606f2e4c302dc678470998))
+* reject invalid EVENT and ACK packets without data ([0dd02b0](https://github.com/socketio/socket.io/commit/0dd02b07e36c94cc268b432084954945d8f0b4c8))
+
 
 ## [3.3.6](https://github.com/socketio/socket.io-parser/compare/3.3.5...3.3.6) (2026-07-16)
 
