@@ -71,15 +71,18 @@ export function patchAdapter(app /* : TemplatedApp */) {
         : `${this.nsp.name}${SEPARATOR}${opts.rooms.keys().next().value}`;
     debug("fast publish to %s", topic);
 
+    const { perMessageDeflate } = this.nsp.server.engine.opts;
+
     // fast publish for clients connected with WebSocket
     encodedPackets.forEach((encodedPacket) => {
       const isBinary = typeof encodedPacket !== "string";
       // "4" being the message type in the Engine.IO protocol, see https://github.com/socketio/engine.io-protocol
-      app.publish(
-        topic,
-        isBinary ? encodedPacket : "4" + encodedPacket,
-        isBinary,
-      );
+      const data = isBinary ? encodedPacket : "4" + encodedPacket;
+      // same rule as WebSocket#send() in engine.io, else a broadcast is never compressed
+      const compress =
+        !!perMessageDeflate &&
+        Buffer.byteLength(data) > perMessageDeflate.threshold;
+      app.publish(topic, data, isBinary, compress);
     });
 
     this.apply(opts, (socket) => {
