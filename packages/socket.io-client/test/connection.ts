@@ -1,5 +1,5 @@
 import expect = require("expect.js");
-import { io, Manager, ManagerOptions } from "..";
+import { io, Fetch, Manager, ManagerOptions, protocol } from "..";
 import hasCORS from "has-cors";
 import { install } from "@sinonjs/fake-timers";
 import textBlobBuilder from "text-blob-builder";
@@ -16,6 +16,21 @@ describe("connection", () => {
         done();
       });
     });
+  });
+
+  it("should connect with a transport given as a constructor", () => {
+    return wrap((done) => {
+      const socket = io(BASE_URL, { forceNew: true, transports: [Fetch] });
+      socket.on("connect", () => {
+        expect(socket.io.engine.transport.name).to.eql("polling");
+        socket.disconnect();
+        done();
+      });
+    });
+  });
+
+  it("should expose the protocol version", () => {
+    expect(protocol).to.eql(5);
   });
 
   it("should not connect when autoConnect option set to false", () => {
