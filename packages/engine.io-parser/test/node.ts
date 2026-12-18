@@ -145,6 +145,23 @@ describe("engine.io-parser (node.js only)", () => {
         expect(Buffer.isBuffer(value.data)).to.be(true);
         expect(value.data).to.eql(Buffer.from([1, 2, 3]));
       });
+
+      it("should decode an empty binary packet (Buffer)", async () => {
+        const stream = createPacketDecoderStream(1e6, "nodebuffer");
+
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+
+        writer.write(Uint8Array.of(128, 1, 50));
+
+        const first = await reader.read();
+        expect(first.value.type).to.eql("message");
+        expect(Buffer.isBuffer(first.value.data)).to.be(true);
+        expect(first.value.data).to.eql(Buffer.alloc(0));
+
+        const second = await reader.read();
+        expect(second.value).to.eql({ type: "ping" });
+      });
     });
   }
 });
