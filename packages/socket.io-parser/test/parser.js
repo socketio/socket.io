@@ -447,4 +447,85 @@ describe("socket.io-parser", () => {
       }),
     ).to.eql(false);
   });
+
+  describe("maxBinaryDepth", () => {
+    it("throws an error when receiving a packet with too deep nesting", () => {
+      const encoder = new Encoder();
+      const data = {
+        a: { b: { c: { d: { e: { f: Buffer.from("test") } } } } },
+      };
+
+      const encodedPackets = encoder.encode({
+        type: PacketType.EVENT,
+        data: ["event", data],
+        nsp: "/",
+      });
+
+      const decoder = new Decoder({ maxBinaryDepth: 5 });
+
+      expect(() => {
+        for (let i = 0; i < encodedPackets.length; i++) {
+          decoder.add(encodedPackets[i]);
+        }
+      }).to.throwException(/^Maximum nesting depth exceeded$/);
+    });
+
+    it("allows receiving a packet within the maxBinaryDepth limit", () => {
+      const encoder = new Encoder();
+      const data = { a: { b: { c: { d: { e: Buffer.from("test") } } } } };
+
+      const encodedPackets = encoder.encode({
+        type: PacketType.EVENT,
+        data: ["event", data],
+        nsp: "/",
+      });
+
+      const decoder = new Decoder({ maxBinaryDepth: 10 });
+
+      return new Promise((resolve) => {
+        decoder.on("decoded", (packet) => {
+          expect(packet.data[0]).to.eql("event");
+          expect(packet.data[1].a.b.c.d.e).to.eql(Buffer.from("test"));
+          resolve();
+        });
+
+        for (let i = 0; i < encodedPackets.length; i++) {
+          decoder.add(encodedPackets[i]);
+        }
+      });
+    });
+
+    it("allows overriding maxBinaryDepth in a subclass", () => {
+      class CustomDecoder extends Decoder {
+        constructor() {
+          super({ maxBinaryDepth: 20 });
+        }
+      }
+
+      const encoder = new Encoder();
+      const data = {
+        a: { b: { c: { d: { e: { f: { g: Buffer.from("test") } } } } } },
+      };
+
+      const encodedPackets = encoder.encode({
+        type: PacketType.EVENT,
+        data: ["event", data],
+        nsp: "/",
+      });
+
+      const decoder = new CustomDecoder();
+
+      return new Promise((resolve) => {
+        decoder.on("decoded", (packet) => {
+          expect(packet.data[0]).to.eql("event");
+          expect(packet.data[1].a.b.c.d.e.f.g).to.eql(Buffer.from("test"));
+          resolve();
+        });
+
+        for (let i = 0; i < encodedPackets.length; i++) {
+          decoder.add(encodedPackets[i]);
+        }
+      });
+    });
+  });
 });

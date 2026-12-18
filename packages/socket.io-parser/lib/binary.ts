@@ -55,18 +55,32 @@ function _deconstructPacket(
  *
  * @param {Object} packet - event packet with placeholders
  * @param {Array} buffers - binary buffers to put in placeholder positions
+ * @param {number} maxDepth - maximum depth for nested structures
  * @return {Object} reconstructed packet
  * @public
  */
 
-export function reconstructPacket(packet: Packet, buffers: BinaryAttachment[]) {
-  packet.data = _reconstructPacket(packet.data, buffers);
+export function reconstructPacket(
+  packet: Packet,
+  buffers: BinaryAttachment[],
+  maxDepth: number,
+) {
+  packet.data = _reconstructPacket(packet.data, buffers, 0, maxDepth);
   delete packet.attachments; // no longer useful
   return packet;
 }
 
-function _reconstructPacket(data: any, buffers: BinaryAttachment[]) {
+function _reconstructPacket(
+  data: any,
+  buffers: BinaryAttachment[],
+  depth: number,
+  maxDepth: number,
+) {
   if (!data) return data;
+
+  if (depth > maxDepth) {
+    throw new Error("Maximum nesting depth exceeded");
+  }
 
   if (data && data._placeholder === true) {
     const isIndexValid =
@@ -78,12 +92,12 @@ function _reconstructPacket(data: any, buffers: BinaryAttachment[]) {
     }
   } else if (Array.isArray(data)) {
     for (let i = 0; i < data.length; i++) {
-      data[i] = _reconstructPacket(data[i], buffers);
+      data[i] = _reconstructPacket(data[i], buffers, depth + 1, maxDepth);
     }
   } else if (typeof data === "object") {
     for (const key in data) {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
-        data[key] = _reconstructPacket(data[key], buffers);
+        data[key] = _reconstructPacket(data[key], buffers, depth + 1, maxDepth);
       }
     }
   }
