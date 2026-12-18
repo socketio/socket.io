@@ -17,7 +17,15 @@ The source code of the website can be found [here](https://github.com/socketio/s
 
 ## Debug / logging
 
-In order to see all the client debug output, run the following command on the browser console – including the desired scope – and reload your app page:
+By default, the ESM build does not include the `debug` package in browser environments, because it increases the bundle size. In Node.js, the debug output is always included.
+
+To enable the debug output in the browser, import the `./debug` entrypoint instead of the main entrypoint:
+
+```js
+import { io } from "socket.io-client/debug";
+```
+
+Then, run the following command on the browser console – including the desired scope – and reload your app page:
 
 ```
 localStorage.debug = '*';
