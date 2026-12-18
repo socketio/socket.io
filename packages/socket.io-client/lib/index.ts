@@ -55,6 +55,10 @@ function lookup(
     false === opts.multiplex ||
     sameNamespace;
 
+  if (parsed.query && !opts.query) {
+    opts = { ...opts, query: parsed.queryKey };
+  }
+
   let io: Manager;
 
   if (newConnection) {
@@ -66,9 +70,6 @@ function lookup(
       cache[id] = new Manager(source, opts);
     }
     io = cache[id];
-  }
-  if (parsed.query && !opts.query) {
-    opts.query = parsed.queryKey;
   }
   return io.socket(parsed.path, opts);
 }
