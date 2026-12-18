@@ -111,7 +111,7 @@ server.listen(3000);
 
 ```js
 const io = require('socket.io')();
-io.on('connection', client => { ... });
+io.on('connection', client => { /* … */ });
 io.listen(3000);
 ```
 
@@ -119,7 +119,7 @@ io.listen(3000);
 
 ```js
 import { Server } from "socket.io";
-const io = new Server(server);
+const io = new Server();
 io.listen(3000);
 ```
 
@@ -144,7 +144,8 @@ Like Express.JS, Koa works by exposing an application as a request
 handler function, but only by calling the `callback` method.
 
 ```js
-const app = require('koa')();
+const Koa = require('koa');
+const app = new Koa();
 const server = require('http').createServer(app.callback());
 const io = require('socket.io')(server);
 io.on('connection', () => { /* … */ });
