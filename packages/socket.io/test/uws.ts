@@ -1,8 +1,10 @@
 import {
   App,
+  SHARED_COMPRESSOR,
   us_socket_local_port,
   us_listen_socket_close,
 } from "uWebSockets.js";
+import { WebSocket } from "ws";
 import { Server } from "..";
 import { io as ioc, Socket as ClientSocket } from "socket.io-client";
 import expect from "expect.js";
@@ -225,6 +227,52 @@ describe("socket.io with uWebSocket.js-based engine", () => {
 
     assert(client.id);
     io.of("/").sockets.get(client.id)!.disconnect();
+  });
+
+  it("should compress a broadcast like a single emit", (done) => {
+    const app = App();
+    const io2 = new Server({ perMessageDeflate: { threshold: 1024 } });
+    io2.attachApp(app, { compression: SHARED_COMPRESSOR });
+
+    const payload = "hello world ".repeat(2000);
+
+    io2.on("connection", (socket) => {
+      socket.on("unicast", () => socket.emit("msg", payload));
+      socket.on("broadcast", () => io2.emit("msg", payload));
+    });
+
+    app.listen(0, (listenSocket) => {
+      const port = us_socket_local_port(listenSocket);
+      const ws = new WebSocket(
+        `ws://localhost:${port}/socket.io/?EIO=4&transport=websocket`,
+      );
+      const wireSizes: number[] = [];
+      let bytesRead = 0;
+
+      ws.on("message", (data) => {
+        const message = data.toString();
+        if (message.startsWith("0")) {
+          ws.send("40");
+        } else if (message.startsWith("40")) {
+          bytesRead = ws["_socket"].bytesRead;
+          ws.send('42["unicast"]');
+        } else if (message.startsWith('42["msg"')) {
+          wireSizes.push(ws["_socket"].bytesRead - bytesRead);
+          bytesRead = ws["_socket"].bytesRead;
+          if (wireSizes.length === 1) {
+            ws.send('42["broadcast"]');
+            return;
+          }
+          ws.close();
+          io2.close();
+          us_listen_socket_close(listenSocket);
+          // both are compressed: far less than the 24 KB payload
+          expect(wireSizes[0]).to.be.lessThan(1000);
+          expect(wireSizes[1]).to.be.lessThan(1000);
+          done();
+        }
+      });
+    });
   });
 
   describe("static files", () => {
