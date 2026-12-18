@@ -284,12 +284,21 @@ describe("socket.io-parser", () => {
     isInvalidPayload("0[]");
     isInvalidPayload("1/admin,{}");
     isInvalidPayload('2/admin,"invalid');
+    isInvalidPayload("2");
+    isInvalidPayload("2/");
+    isInvalidPayload("2 ");
+    isInvalidPayload("2 []");
+    isInvalidPayload("2[");
+    isInvalidPayload('2,"');
+    isInvalidPayload("2,123");
     isInvalidPayload("2/admin,{}");
     isInvalidPayload('2[{"toString":"foo"}]');
     isInvalidPayload('2[true,"foo"]');
     isInvalidPayload('2[null,"bar"]');
     isInvalidPayload('2["connect"]');
     isInvalidPayload('2["disconnect","123"]');
+    isInvalidPayload("3");
+    isInvalidPayload("3 ");
 
     const isInvalidAttachmentCount = (str) =>
       expect(() => new Decoder().add(str)).to.throwException(
@@ -411,6 +420,30 @@ describe("socket.io-parser", () => {
         type: 2,
         nsp: "/",
         data: ["disconnect", "123"],
+      }),
+    ).to.eql(false);
+
+    expect(
+      isPacketValid({
+        type: 2,
+        nsp: "/",
+        data: [],
+      }),
+    ).to.eql(false);
+
+    expect(
+      isPacketValid({
+        type: 2,
+        nsp: "/",
+        data: undefined,
+      }),
+    ).to.eql(false);
+
+    expect(
+      isPacketValid({
+        type: 3,
+        nsp: "/",
+        data: undefined,
       }),
     ).to.eql(false);
   });

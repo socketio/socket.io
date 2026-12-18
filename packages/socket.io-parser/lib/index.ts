@@ -278,15 +278,12 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
     }
 
     // look up json data
-    if (str.charAt(++i)) {
-      const payload = this.tryParse(str.substr(i));
-      if (
-        Decoder.isPayloadValid(p.type, payload, this.opts.maxPayloadElements)
-      ) {
-        p.data = payload;
-      } else {
-        throw new Error("invalid payload");
-      }
+    if (++i < str.length) {
+      p.data = this.tryParse(str.substring(i));
+    }
+
+    if (!Decoder.isPayloadValid(p.type, p.data, this.opts.maxPayloadElements)) {
+      throw new Error("invalid payload");
     }
 
     debug("decoded %s as %j", str, p);
@@ -297,7 +294,7 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
     try {
       return JSON.parse(str, this.opts.reviver);
     } catch (e) {
-      return false;
+      return undefined;
     }
   }
 
@@ -308,7 +305,7 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
   ): boolean {
     switch (type) {
       case PacketType.CONNECT:
-        return isObject(payload);
+        return payload === undefined || isObject(payload);
       case PacketType.DISCONNECT:
         return payload === undefined;
       case PacketType.CONNECT_ERROR:
