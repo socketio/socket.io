@@ -16,6 +16,12 @@ var isBuf = require('./is-buffer');
 var MAX_PAYLOAD_ELEMENTS = 100;
 
 /**
+ * Maximum depth for nested structures during binary packet reconstruction.
+ */
+
+var MAX_BINARY_DEPTH = 100;
+
+/**
  * Protocol version.
  *
  * @api public
@@ -230,6 +236,7 @@ function Decoder(opts) {
   this.opts = {
     maxAttachments: opts.maxAttachments || 10,
     maxPayloadElements: opts.maxPayloadElements || MAX_PAYLOAD_ELEMENTS,
+    maxBinaryDepth: opts.maxBinaryDepth || MAX_BINARY_DEPTH,
   };
 }
 
@@ -255,7 +262,7 @@ Decoder.prototype.add = function(obj) {
     }
     packet = decodeString(obj, this.opts.maxAttachments, this.opts.maxPayloadElements);
     if (exports.BINARY_EVENT === packet.type || exports.BINARY_ACK === packet.type) { // binary packet's json
-      this.reconstructor = new BinaryReconstructor(packet);
+      this.reconstructor = new BinaryReconstructor(packet, this.opts);
     } else { // non-binary full packet
       this.emit('decoded', packet);
     }
@@ -404,9 +411,10 @@ Decoder.prototype.destroy = function() {
  * @api private
  */
 
-function BinaryReconstructor(packet) {
+function BinaryReconstructor(packet, opts) {
   this.reconPack = packet;
   this.buffers = [];
+  this.opts = opts;
 }
 
 /**
@@ -422,7 +430,7 @@ function BinaryReconstructor(packet) {
 BinaryReconstructor.prototype.takeBinaryData = function(binData) {
   this.buffers.push(binData);
   if (this.buffers.length === this.reconPack.attachments) { // done with buffer list
-    var packet = binary.reconstructPacket(this.reconPack, this.buffers);
+    var packet = binary.reconstructPacket(this.reconPack, this.buffers, this.opts.maxBinaryDepth);
     this.finishedReconstruction();
     return packet;
   }

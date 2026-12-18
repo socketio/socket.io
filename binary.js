@@ -57,18 +57,23 @@ function _deconstructPacket(data, buffers) {
  *
  * @param {Object} packet - event packet with placeholders
  * @param {Array} buffers - binary buffers to put in placeholder positions
+ * @param {number} maxDepth - maximum depth for nested structures
  * @return {Object} reconstructed packet
  * @api public
  */
 
-exports.reconstructPacket = function(packet, buffers) {
-  packet.data = _reconstructPacket(packet.data, buffers);
+exports.reconstructPacket = function(packet, buffers, maxDepth) {
+  packet.data = _reconstructPacket(packet.data, buffers, 0, maxDepth);
   packet.attachments = undefined; // no longer useful
   return packet;
 };
 
-function _reconstructPacket(data, buffers) {
+function _reconstructPacket(data, buffers, depth, maxDepth) {
   if (!data) return data;
+
+  if (depth > maxDepth) {
+    throw new Error("Maximum nesting depth exceeded");
+  }
 
   if (data && data._placeholder === true) {
     var isIndexValid =
@@ -82,11 +87,11 @@ function _reconstructPacket(data, buffers) {
     }
   } else if (isArray(data)) {
     for (var i = 0; i < data.length; i++) {
-      data[i] = _reconstructPacket(data[i], buffers);
+      data[i] = _reconstructPacket(data[i], buffers, depth + 1, maxDepth);
     }
   } else if (typeof data === 'object') {
     for (var key in data) {
-      data[key] = _reconstructPacket(data[key], buffers);
+      data[key] = _reconstructPacket(data[key], buffers, depth + 1, maxDepth);
     }
   }
 

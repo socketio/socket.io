@@ -182,4 +182,77 @@ describe('parser', function(){
     });
   });
 
+  describe("maxBinaryDepth", () => {
+    it("throws an error when receiving a packet with too deep nesting", function() {
+      // Note: The JavaScript encoder doesn't auto-detect binary in EVENT packets,
+      // so we use helper to create placeholders manually
+      var decoder = new parser.Decoder({ maxBinaryDepth: 5 });
+
+      // Manually create a deeply nested structure with a placeholder
+      var data = {
+        a: { b: { c: { d: { e: { f: { _placeholder: true, num: 0 } } } } } },
+      };
+      var buffers = [Buffer.from("test")];
+
+      // Simulate binary packet: "51-" means BINARY_EVENT with 1 attachment
+      var packetStr = '51-["event",' + JSON.stringify(data) + ']';
+
+      expect(function() {
+        decoder.add(packetStr);
+        decoder.add(buffers[0]);
+      }).to.throwException(/^Maximum nesting depth exceeded$/);
+    });
+
+    it("allows receiving a packet within the maxBinaryDepth limit", function() {
+      var decoder = new parser.Decoder({ maxBinaryDepth: 10 });
+
+      // Manually create a nested structure with a placeholder
+      var data = {
+        a: { b: { c: { d: { e: { _placeholder: true, num: 0 } } } } },
+      };
+      var buffers = [Buffer.from("test")];
+
+      return new Promise(function(resolve) {
+        decoder.on("decoded", function(packet) {
+          expect(packet.data[0]).to.eql("event");
+          expect(packet.data[1].a.b.c.d.e).to.eql(Buffer.from("test"));
+          resolve();
+        });
+
+        // Simulate binary packet: "51-" means BINARY_EVENT with 1 attachment
+        var packetStr = '51-["event",' + JSON.stringify(data) + ']';
+        decoder.add(packetStr);
+        decoder.add(buffers[0]);
+      });
+    });
+
+    it("allows overriding maxBinaryDepth in a subclass", function() {
+      var CustomDecoder = function() {
+        parser.Decoder.call(this, { maxBinaryDepth: 20 });
+      };
+      require('util').inherits(CustomDecoder, parser.Decoder);
+
+      var decoder = new CustomDecoder();
+
+      // Manually create a deeply nested structure with a placeholder
+      var data = {
+        a: { b: { c: { d: { e: { f: { g: { _placeholder: true, num: 0 } } } } } } },
+      };
+      var buffers = [Buffer.from("test")];
+
+      return new Promise(function(resolve) {
+        decoder.on("decoded", function(packet) {
+          expect(packet.data[0]).to.eql("event");
+          expect(packet.data[1].a.b.c.d.e.f.g).to.eql(Buffer.from("test"));
+          resolve();
+        });
+
+        // Simulate binary packet: "51-" means BINARY_EVENT with 1 attachment
+        var packetStr = '51-["event",' + JSON.stringify(data) + ']';
+        decoder.add(packetStr);
+        decoder.add(buffers[0]);
+      });
+    });
+  });
+
 });
