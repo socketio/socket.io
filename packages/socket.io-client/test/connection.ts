@@ -208,6 +208,25 @@ describe("connection", () => {
     });
   });
 
+  it("should reconnect automatically after reconnecting manually in the 'disconnect' handler", () => {
+    return wrap((done) => {
+      const socket = io(BASE_URL, { forceNew: true, reconnectionDelay: 10 });
+      socket.once("connect", () => {
+        socket.once("disconnect", () => {
+          socket.once("connect", () => {
+            socket.io.on("reconnect", () => {
+              socket.disconnect();
+              done();
+            });
+            socket.io.engine.close();
+          });
+          socket.connect();
+        });
+        socket.io.engine.close();
+      });
+    });
+  });
+
   it("should attempt reconnects after a failed reconnect", () => {
     return wrap((done) => {
       const manager = new Manager(BASE_URL, {
