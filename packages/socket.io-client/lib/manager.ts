@@ -563,7 +563,12 @@ export class Manager<
     this._readyState = "closed";
     this.emitReserved("close", reason, description);
 
-    if (this._reconnection && !this.skipReconnect) {
+    // a "close" listener may have reopened the manager (e.g. socket.connect() in a "disconnect" handler)
+    if (
+      this._reconnection &&
+      !this.skipReconnect &&
+      this._readyState === "closed"
+    ) {
       this.reconnect();
     }
   }
