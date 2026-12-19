@@ -234,8 +234,10 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
       type: Number(str.charAt(0)),
     };
 
-    if (PacketType[p.type] === undefined) {
-      throw new Error("unknown packet type " + p.type);
+    // Number("") and Number(" ") are 0, so an empty or whitespace packet
+    // would otherwise decode as a CONNECT packet
+    if (!isDigit(str.charAt(0)) || PacketType[p.type] === undefined) {
+      throw new Error("unknown packet type " + str.charAt(0));
     }
 
     // look up attachments if type binary
@@ -246,8 +248,9 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
       const start = i + 1;
       while (str.charAt(++i) !== "-" && i != str.length) {}
       const buf = str.substring(start, i);
-      // @ts-expect-error
-      if (buf != Number(buf) || str.charAt(i) !== "-") {
+      // only decimal digits are allowed, so that values like "+1", " 1",
+      // "1e0" or "0x1" are not accepted as an attachment count
+      if (!/^[0-9]+$/.test(buf) || str.charAt(i) !== "-") {
         throw new Error("Illegal attachments");
       }
       const n = Number(buf);
@@ -274,13 +277,11 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
 
     // look up id
     const next = str.charAt(i + 1);
-    // @ts-expect-error
-    if ("" !== next && Number(next) == next) {
+    if (isDigit(next)) {
       const start = i + 1;
       while (++i) {
         const c = str.charAt(i);
-        // @ts-expect-error
-        if (null == c || Number(c) != c) {
+        if (!isDigit(c)) {
           --i;
           break;
         }
@@ -291,7 +292,18 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
 
     // look up json data
     if (++i < str.length) {
-      p.data = this.tryParse(str.substring(i));
+      const data = str.substring(i);
+      // JSON.parse() skips leading whitespace, which the packet grammar
+      // does not allow between the type/namespace/id and the payload
+      if (
+        data.charAt(0) === " " ||
+        data.charAt(0) === "\t" ||
+        data.charAt(0) === "\n" ||
+        data.charAt(0) === "\r"
+      ) {
+        throw new Error("invalid payload");
+      }
+      p.data = this.tryParse(data);
     }
 
     if (!Decoder.isPayloadValid(p.type, p.data, this.opts.maxPayloadElements)) {
@@ -397,6 +409,10 @@ class BinaryReconstructor {
     this.reconPack = null as any;
     this.buffers = [];
   }
+}
+
+function isDigit(char: string) {
+  return char >= "0" && char <= "9";
 }
 
 function isNamespaceValid(nsp: unknown) {

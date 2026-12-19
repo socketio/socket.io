@@ -310,6 +310,23 @@ describe("socket.io-parser", () => {
     isInvalidAttachmentCount("50-");
     isInvalidAttachmentCount("5a-");
     isInvalidAttachmentCount("51.23-");
+    isInvalidAttachmentCount('5+1-["hello",{"_placeholder":true,"num":0}]');
+    isInvalidAttachmentCount('5 1-["hello",{"_placeholder":true,"num":0}]');
+    isInvalidAttachmentCount('51e0-["hello",{"_placeholder":true,"num":0}]');
+    isInvalidAttachmentCount('50x1-["hello",{"_placeholder":true,"num":0}]');
+
+    // an empty or whitespace packet is not a CONNECT packet, and whitespace
+    // is not allowed before the JSON payload
+    expect(() => new Decoder().add("")).to.throwException(
+      /^unknown packet type $/,
+    );
+    expect(() => new Decoder().add(" ")).to.throwException(
+      /^unknown packet type  $/,
+    );
+    isInvalidPayload('2 ["hello"]');
+    isInvalidPayload('2\t["hello"]');
+    isInvalidPayload('2\n["hello"]');
+    isInvalidPayload('2\r["hello"]');
 
     expect(() => new Decoder().add("999")).to.throwException(
       /^unknown packet type 9$/,
