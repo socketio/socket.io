@@ -12,6 +12,11 @@ const debug = debugModule("socket.io-parser"); // debug()
 const MAX_PAYLOAD_ELEMENTS = 100;
 
 /**
+ * Maximum depth for nested structures during binary packet reconstruction.
+ */
+const MAX_BINARY_DEPTH = 100;
+
+/**
  * These strings must not be used as event names, as they have a special meaning.
  */
 const RESERVED_EVENTS = [
@@ -144,6 +149,11 @@ export interface DecoderOptions {
    * @default 100
    */
   maxPayloadElements?: number;
+  /**
+   * Maximum depth of nested structures in binary packets
+   * @default 100
+   */
+  maxBinaryDepth?: number;
 }
 
 /**
@@ -153,8 +163,9 @@ export interface DecoderOptions {
  */
 export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
   private reconstructor: BinaryReconstructor | null = null;
-  protected opts: DecoderOptions & { maxAttachments: number };
-
+  protected opts: Required<Omit<DecoderOptions, "reviver">> & {
+    reviver?: JSONReviver;
+  };
   /**
    * Decoder constructor
    */
@@ -165,6 +176,7 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
         reviver: undefined,
         maxAttachments: 10,
         maxPayloadElements: MAX_PAYLOAD_ELEMENTS,
+        maxBinaryDepth: MAX_BINARY_DEPTH,
       },
       typeof opts === "function" ? { reviver: opts } : opts,
     );
@@ -187,7 +199,7 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
       if (isBinaryEvent || packet.type === PacketType.BINARY_ACK) {
         packet.type = isBinaryEvent ? PacketType.EVENT : PacketType.ACK;
         // binary packet's json
-        this.reconstructor = new BinaryReconstructor(packet);
+        this.reconstructor = new BinaryReconstructor(packet, this.opts);
       } else {
         // non-binary full packet
         super.emitReserved("decoded", packet);
@@ -283,7 +295,12 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
       const data = str.substring(i);
       // JSON.parse() skips leading whitespace, which the packet grammar
       // does not allow between the type/namespace/id and the payload
-      if (data.charAt(0) === " " || data.charAt(0) === "\t") {
+      if (
+        data.charAt(0) === " " ||
+        data.charAt(0) === "\t" ||
+        data.charAt(0) === "\n" ||
+        data.charAt(0) === "\r"
+      ) {
         throw new Error("invalid payload");
       }
       p.data = this.tryParse(data);
@@ -355,9 +372,11 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
 class BinaryReconstructor {
   private reconPack: Packet;
   private buffers: BinaryAttachment[] = [];
+  private opts: { maxBinaryDepth: number };
 
-  constructor(packet: Packet) {
+  constructor(packet: Packet, opts: { maxBinaryDepth: number }) {
     this.reconPack = packet;
+    this.opts = opts;
   }
 
   /**
@@ -372,7 +391,11 @@ class BinaryReconstructor {
     this.buffers.push(binData);
     if (this.buffers.length === this.reconPack.attachments) {
       // done with buffer list
-      const packet = reconstructPacket(this.reconPack, this.buffers);
+      const packet = reconstructPacket(
+        this.reconPack,
+        this.buffers,
+        this.opts.maxBinaryDepth,
+      );
       this.finishedReconstruction();
       return packet;
     }
