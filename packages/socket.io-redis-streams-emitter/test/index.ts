@@ -236,3 +236,62 @@ describe("@socket.io/redis-streams-emitter", () => {
     });
   });
 });
+
+describe("streamCount option", () => {
+  const streamName = "socket.io-emitter-test";
+  const streamCount = 4;
+  const streamNames = [...Array(streamCount).keys()].map(
+    (i) => `${streamName}-${i}`,
+  );
+
+  let redisClient: any;
+
+  function streamLength(name: string): Promise<number> {
+    return typeof redisClient.xLen === "function"
+      ? redisClient.xLen(name)
+      : redisClient.xlen(name);
+  }
+
+  async function deleteStreams() {
+    for (const name of [streamName, ...streamNames]) {
+      await redisClient.del(name);
+    }
+  }
+
+  beforeEach(async () => {
+    redisClient = await initRedisClient();
+    await deleteStreams();
+  });
+
+  afterEach(async () => {
+    await deleteStreams();
+    redisClient.quit();
+  });
+
+  it("publishes each namespace to the stream the adapter reads it from", async () => {
+    const emitter = new Emitter(redisClient, { streamName, streamCount });
+
+    // like the adapter, the stream is chosen by hashing the namespace name:
+    // "/" goes to the stream with index 3 and "/custom" to the one with index 0
+    emitter.emit("hello");
+    emitter.of("/custom").emit("hello");
+    emitter.of("/custom").serverSideEmit("hello");
+
+    assert.equal(await streamLength(streamName), 0);
+    assert.equal(await streamLength(streamNames[0]), 2);
+    assert.equal(await streamLength(streamNames[1]), 0);
+    assert.equal(await streamLength(streamNames[2]), 0);
+    assert.equal(await streamLength(streamNames[3]), 1);
+  });
+
+  it("publishes to the stream itself by default", async () => {
+    const emitter = new Emitter(redisClient, { streamName });
+
+    emitter.of("/custom").emit("hello");
+
+    assert.equal(await streamLength(streamName), 1);
+    for (const name of streamNames) {
+      assert.equal(await streamLength(name), 0);
+    }
+  });
+});

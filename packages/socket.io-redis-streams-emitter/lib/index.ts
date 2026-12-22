@@ -7,7 +7,7 @@ import type {
   TypedEventBroadcaster,
 } from "./typed-events";
 import { encode } from "@msgpack/msgpack";
-import { hasBinary, XADD } from "./util";
+import { hashCode, hasBinary, XADD } from "./util";
 import { ClusterMessage, MessageType, BroadcastFlags } from "./adapter-types";
 
 const debug = debugModule("socket.io-redis-streams-emitter");
@@ -438,6 +438,24 @@ export interface RedisStreamsEmitterOptions {
    * @default 10_000
    */
   maxLen?: number;
+  /**
+   * The number of Redis streams used by the adapter (its `streamCount` option). Each namespace is then published to
+   * the stream the adapter reads it from.
+   * @default 1
+   */
+  streamCount?: number;
+}
+
+function computeStreamName(
+  namespaceName: string,
+  opts: Required<RedisStreamsEmitterOptions>,
+) {
+  if (opts.streamCount === 1) {
+    return opts.streamName;
+  } else {
+    const i = hashCode(namespaceName) % opts.streamCount;
+    return opts.streamName + "-" + i;
+  }
 }
 
 export class Emitter<
@@ -447,6 +465,7 @@ export class Emitter<
   readonly #redisClient: any;
   readonly #opts: Required<RedisStreamsEmitterOptions>;
   readonly #nsp: string;
+  readonly #streamName: string;
 
   constructor(
     redisClient: any,
@@ -459,10 +478,12 @@ export class Emitter<
       {
         streamName: "socket.io",
         maxLen: 10_000,
+        streamCount: 1,
       },
       opts,
     );
     this.#nsp = nsp;
+    this.#streamName = computeStreamName(nsp, this.#opts);
   }
 
   public of(nsp: string) {
@@ -475,11 +496,7 @@ export class Emitter<
     (message as ClusterMessage).uid = EMITTER_UID;
     (message as ClusterMessage).nsp = this.#nsp;
 
-    debug(
-      "publishing message %s to stream %s",
-      message.type,
-      this.#opts.streamName,
-    );
+    debug("publishing message %s to stream %s", message.type, this.#streamName);
 
     if (message.type === MessageType.BROADCAST) {
       // @ts-expect-error FIXME untyped packet object
@@ -488,7 +505,7 @@ export class Emitter<
 
     return XADD(
       this.#redisClient,
-      this.#opts.streamName,
+      this.#streamName,
       flattenPayload(message as ClusterMessage),
       this.#opts.maxLen,
     );
