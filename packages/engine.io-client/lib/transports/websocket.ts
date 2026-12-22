@@ -53,7 +53,9 @@ export abstract class BaseWS extends Transport {
     try {
       this.ws = this.createSocket(uri, protocols, opts);
     } catch (err) {
-      return this.emitReserved("error", err);
+      // Emit error on next tick so it can be listened to
+      this.setTimeoutFn(() => this.emitReserved("error", err), 0);
+      return;
     }
 
     this.ws.binaryType = this.socket.binaryType;

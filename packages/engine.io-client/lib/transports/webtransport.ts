@@ -33,7 +33,9 @@ export class WT extends Transport {
         this.opts.transportOptions[this.name],
       );
     } catch (err) {
-      return this.emitReserved("error", err);
+      // Emit error on next tick so it can be listened to
+      this.setTimeoutFn(() => this.emitReserved("error", err), 0);
+      return;
     }
 
     this._transport.closed

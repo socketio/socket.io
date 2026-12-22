@@ -113,6 +113,19 @@ describe("WebTransport", () => {
     });
   });
 
+  it("should emit an error when the WebTransport constructor throws", (done) => {
+    const socket = new Socket({
+      hostname: "in valid",
+      transports: ["webtransport"],
+    });
+
+    socket.on("error", (err) => {
+      expect(err).to.be.an(Error);
+      expect(socket.transport.name).to.eql("webtransport");
+      done();
+    });
+  });
+
   it("should allow to upgrade to WebTransport", (done) => {
     setup(
       {

@@ -58,6 +58,41 @@ describe("Socket", function () {
     });
   });
 
+  it("should emit an error when the WebSocket constructor throws", (done) => {
+    const socket = new Socket({
+      transports: ["websocket"],
+      protocols: ["in valid"],
+    });
+    let error;
+
+    socket.on("error", (err) => {
+      error = err;
+    });
+
+    socket.on("close", (reason, details) => {
+      expect(error.name).to.eql("SyntaxError");
+      expect(reason).to.eql("transport error");
+      expect(details).to.be(error);
+      expect(socket.readyState).to.eql("closed");
+      done();
+    });
+  });
+
+  it("should connect with the 2nd transport when the WebSocket constructor throws", (done) => {
+    const socket = new Socket({
+      transports: ["websocket", "polling"],
+      protocols: ["in valid"],
+      upgrade: false,
+      tryAllTransports: true,
+    });
+
+    socket.on("open", () => {
+      expect(socket.transport.name).to.eql("polling");
+      socket.close();
+      done();
+    });
+  });
+
   it("should connect with the 2nd transport if tryAllTransports is `true` (polling)", (done) => {
     const socket = new Socket({
       transports: ["websocket", "polling"],
