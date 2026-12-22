@@ -16,6 +16,10 @@ const encodePayload = (
 ) => {
   // some packets may be added to the array while encoding, so the initial length must be saved
   const length = packets.length;
+  if (length === 0) {
+    callback("");
+    return;
+  }
   const encodedPackets = new Array(length);
   let count = 0;
 
