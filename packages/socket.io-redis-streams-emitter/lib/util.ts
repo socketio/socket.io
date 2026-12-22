@@ -66,3 +66,19 @@ export function XADD(
     return redisClient.xadd.call(redisClient, args);
   }
 }
+
+/**
+ * The hash the adapter computes to pick the stream of a namespace when it uses several streams (see its `streamCount`
+ * option).
+ *
+ * @see https://github.com/socketio/socket.io-redis-streams-adapter
+ */
+export function hashCode(str: string) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    let chr = str.charCodeAt(i);
+    hash = hash * 31 + chr;
+    hash |= 0;
+  }
+  return hash;
+}

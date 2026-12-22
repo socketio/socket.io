@@ -128,10 +128,11 @@ setInterval(() => {
 
 ## Options
 
-| Name         | Description                                                        | Default value |
-|--------------|--------------------------------------------------------------------|---------------|
-| `streamName` | The name of the Redis stream.                                      | `socket.io`   |
-| `maxLen`     | The maximum size of the stream. Almost exact trimming (~) is used. | `10_000`      |
+| Name          | Description                                                                                                  | Default value |
+|---------------|--------------------------------------------------------------------------------------------------------------|---------------|
+| `streamName`  | The name of the Redis stream.                                                                                | `socket.io`   |
+| `maxLen`      | The maximum size of the stream. Almost exact trimming (~) is used.                                           | `10_000`      |
+| `streamCount` | The number of Redis streams used by the adapter. It must match the `streamCount` option of the adapter.      | `1`           |
 
 ## API
 
