@@ -936,6 +936,60 @@ describe("server", () => {
       });
     });
 
+    it("should trigger on server if the client does not pong after an upgrade", (done) => {
+      const opts = { pingInterval: 50, pingTimeout: 200 };
+      const engine = listen(opts, async (port) => {
+        engine.on("connection", (conn) => {
+          conn.on("close", (reason) => {
+            expect(conn.upgraded).to.be(true);
+            expect(reason).to.be("ping timeout");
+            done();
+          });
+        });
+
+        const { sid } = await runHandshake(port);
+
+        // the ping packet is received with the polling transport
+        const res = await fetch(
+          `http://localhost:${port}/engine.io/?EIO=4&transport=polling&sid=${sid}`,
+        );
+        expect(await res.text()).to.be("2");
+
+        const socket = new WebSocket(
+          `ws://localhost:${port}/engine.io/?EIO=4&transport=websocket&sid=${sid}`,
+        );
+        socket.on("open", () => socket.send("2probe"));
+        socket.once("message", () => socket.send("5"));
+      });
+    });
+
+    it("should trigger on server if the client stops pinging after an upgrade (EIO=3)", (done) => {
+      const opts = { pingInterval: 100, pingTimeout: 100 };
+      const engine = listen(opts, async (port) => {
+        engine.on("connection", (conn) => {
+          conn.on("close", (reason) => {
+            expect(conn.upgraded).to.be(true);
+            expect(reason).to.be("ping timeout");
+            done();
+          });
+        });
+
+        const res = await fetch(
+          `http://localhost:${port}/engine.io/?EIO=3&transport=polling`,
+        );
+        const { sid } = JSON.parse((await res.text()).match(/{.+}/)[0]);
+
+        const socket = new WebSocket(
+          `ws://localhost:${port}/engine.io/?EIO=3&transport=websocket&sid=${sid}`,
+        );
+        socket.on("open", () => socket.send("2probe"));
+        socket.once("message", () => {
+          socket.send("5"); // upgrade
+          socket.send("2"); // ping
+        });
+      });
+    });
+
     it("should trigger on client if server does not meet ping timeout", (done) => {
       const opts = { allowUpgrades: false, pingInterval: 50, pingTimeout: 30 };
       listen(opts, (port) => {
