@@ -453,3 +453,55 @@ describe("cluster adapter", () => {
     });
   });
 });
+
+// like the Node.js cluster and sharded Redis adapters, which do not provide an offset
+class NoOffsetAdapter extends EventEmitterAdapter {
+  protected override doPublish(message: ClusterMessage): Promise<string> {
+    return super.doPublish(structuredClone(message)).then(() => "");
+  }
+}
+
+describe("cluster adapter without offsets", () => {
+  it("should not add an argument to events when connection state recovery is enabled", async () => {
+    const eventBus = new EventEmitter();
+    const servers: Server[] = [];
+    const clients: ClientSocket[] = [];
+
+    for (let i = 0; i < 2; i++) {
+      const httpServer = createServer();
+      const io = new Server(httpServer, { connectionStateRecovery: {} });
+      io.adapter(function (nsp) {
+        return new NoOffsetAdapter(nsp, eventBus);
+      } as any);
+      await new Promise<void>((resolve) => httpServer.listen(resolve));
+      const { port } = httpServer.address() as AddressInfo;
+      const client = ioc(`http://localhost:${port}`);
+      await new Promise<void>((resolve) =>
+        io.on("connection", () => resolve()),
+      );
+      servers.push(io);
+      clients.push(client);
+    }
+
+    const received = Promise.all(
+      clients.map(
+        (client) =>
+          new Promise((resolve) =>
+            client.on("test", (...args) => resolve(args)),
+          ),
+      ),
+    );
+
+    servers[0].emit("test", 1);
+
+    try {
+      expect(await received).to.eql([[1], [1]]);
+    } finally {
+      clients.forEach((client) => client.disconnect());
+      servers.forEach((io) => {
+        io.of("/").adapter.close();
+        io.close();
+      });
+    }
+  });
+});
