@@ -459,7 +459,8 @@ export abstract class ClusterAdapter extends Adapter {
     opts: BroadcastOptions,
     offset: Offset,
   ) {
-    if (!this.nsp.server.opts.connectionStateRecovery) {
+    // some adapters have no offset to give (they do not support connection state recovery)
+    if (!offset || !this.nsp.server.opts.connectionStateRecovery) {
       return;
     }
     const isEventPacket = packet.type === 2;
