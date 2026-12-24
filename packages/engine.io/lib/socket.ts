@@ -349,6 +349,8 @@ export class Socket extends EventEmitter {
         this.upgraded = true;
         this.clearTransport();
         this.setTransport(transport);
+        // the client is alive, but it must still send its heartbeats over the new transport
+        this.pingTimeoutTimer?.refresh();
         this.emit("upgrade", transport);
         this.flush();
         if (this.readyState === "closing") {
@@ -405,7 +407,7 @@ export class Socket extends EventEmitter {
   }
 
   /**
-   * Clears listeners and timers associated with current transport.
+   * Clears listeners associated with current transport.
    *
    * @private
    */
@@ -426,9 +428,6 @@ export class Socket extends EventEmitter {
 
     // ensure transport won't stay open
     this.transport.close();
-
-    clearTimeout(this.pingTimeoutTimer);
-    this.pingTimeoutTimer = null;
   }
 
   /**
