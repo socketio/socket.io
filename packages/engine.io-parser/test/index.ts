@@ -51,6 +51,13 @@ describe("engine.io-parser", () => {
       });
     });
 
+    it("should encode an empty payload", (done) => {
+      encodePayload([], (payload) => {
+        expect(payload).to.eql("");
+        done();
+      });
+    });
+
     it("should fail to decode a malformed payload", () => {
       expect(decodePayload("{")).to.eql([
         { type: "error", data: "parser error" },
