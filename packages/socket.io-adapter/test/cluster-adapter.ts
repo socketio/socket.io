@@ -386,6 +386,20 @@ describe("cluster adapter", () => {
 
       expect(sockets).to.have.length(1);
     });
+
+    it("does not wait for the adapters of another namespace", async () => {
+      servers.forEach((server) => server.of("/custom"));
+
+      try {
+        expect(await servers[0].of("/").adapter.serverCount()).to.eql(3);
+
+        const sockets = await servers[0].fetchSockets();
+
+        expect(sockets).to.have.length(3);
+      } finally {
+        servers.forEach((server) => server.of("/custom").adapter.close());
+      }
+    });
   });
 
   describe("serverSideEmit", () => {

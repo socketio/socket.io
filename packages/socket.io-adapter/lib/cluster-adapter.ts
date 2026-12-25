@@ -803,6 +803,15 @@ export abstract class ClusterAdapterWithHeartbeat extends ClusterAdapter {
       return debug("[%s] ignore message from self", this.uid);
     }
 
+    // the adapters of the other namespaces are not members of this cluster
+    if (message.nsp !== this.nsp.name) {
+      return debug(
+        "[%s] ignore message from another namespace (%s)",
+        this.uid,
+        message.nsp,
+      );
+    }
+
     if (message.uid && message.uid !== EMITTER_UID) {
       // we track the UID of each sender to know how many servers there are in the cluster
       this.nodesMap.set(message.uid, Date.now());
