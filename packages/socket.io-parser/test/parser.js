@@ -281,6 +281,10 @@ describe("socket.io-parser", () => {
 
     isInvalidPayload('442["some","data"');
     isInvalidPayload('0/admin,"invalid"');
+    isInvalidPayload("0notjson");
+    isInvalidPayload("0x");
+    isInvalidPayload("0/admin,notjson");
+    isInvalidPayload("1notjson");
     isInvalidPayload("0[]");
     isInvalidPayload("1/admin,{}");
     isInvalidPayload('2/admin,"invalid');
