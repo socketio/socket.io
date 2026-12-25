@@ -201,8 +201,11 @@ export class Manager<
   public reconnection(v?: boolean): this | boolean {
     if (!arguments.length) return this._reconnection;
     this._reconnection = !!v;
-    if (!v) {
-      this.skipReconnect = true;
+    if (!v && this._reconnecting && this._readyState === "closed") {
+      debug("cancel the next reconnection attempt");
+      this.cleanup();
+      this.backoff.reset();
+      this._reconnecting = false;
     }
     return this;
   }
@@ -576,6 +579,11 @@ export class Manager<
   private reconnect(): this | void {
     if (this._reconnecting || this.skipReconnect) return this;
 
+    if (!this._reconnection) {
+      this.backoff.reset();
+      return this;
+    }
+
     const self = this;
 
     if (this.backoff.attempts >= this._reconnectionAttempts) {
@@ -594,8 +602,8 @@ export class Manager<
         debug("attempting reconnect");
         this.emitReserved("reconnect_attempt", self.backoff.attempts);
 
-        // check again for the case socket closed in above events
-        if (self.skipReconnect) return;
+        // check again for the case socket closed (or reconnection disabled) in above events
+        if (self.skipReconnect || !self._reconnection) return;
 
         self.open((err) => {
           if (err) {
