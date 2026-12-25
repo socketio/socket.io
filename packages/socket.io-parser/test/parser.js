@@ -82,6 +82,18 @@ describe("socket.io-parser", () => {
     });
   });
 
+  it("throws an error when encoding a namespace containing a comma", () => {
+    const encoder = new Encoder();
+
+    expect(() =>
+      encoder.encode({
+        type: PacketType.CONNECT,
+        nsp: "/a,b",
+        data: {},
+      }),
+    ).to.throwException(/namespace must not contain a comma/);
+  });
+
   it("throws an error when encoding circular objects", () => {
     const a = {};
     a.b = a;

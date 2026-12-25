@@ -95,6 +95,12 @@ export class Encoder {
     // if we have a namespace other than `/`
     // we append it followed by a comma `,`
     if (obj.nsp && "/" !== obj.nsp) {
+      if (obj.nsp.indexOf(",") !== -1) {
+        // the namespace is terminated by a comma, so a comma inside it would be
+        // read back as the end of the namespace (and the rest of the packet as
+        // the payload), silently connecting to another namespace
+        throw new Error("the namespace must not contain a comma");
+      }
       str += obj.nsp + ",";
     }
 
