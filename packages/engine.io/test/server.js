@@ -936,6 +936,35 @@ describe("server", () => {
       });
     });
 
+    it("should not overflow the ping timers for very large values", (done) => {
+      // a delay above the maximum setTimeout() value (about 24.8 days)
+      // would otherwise fire immediately and close the connection
+      const opts = {
+        allowUpgrades: false,
+        pingInterval: 2147483648,
+        pingTimeout: 2147483648,
+      };
+      const engine = listen(opts, (port) => {
+        const socket = new ClientSocket(`http://localhost:${port}`);
+        socket[sendPacketMethod] = () => {};
+        engine.on("connection", (conn) => {
+          let finished = false;
+          conn.on("close", (reason) => {
+            if (!finished) {
+              finished = true;
+              done(new Error(`unexpected close: ${reason}`));
+            }
+          });
+          setTimeout(() => {
+            finished = true;
+            expect(conn.readyState).to.be("open");
+            socket.close();
+            done();
+          }, 150);
+        });
+      });
+    });
+
     it("should trigger on client if server does not meet ping timeout", (done) => {
       const opts = { allowUpgrades: false, pingInterval: 50, pingTimeout: 30 };
       listen(opts, (port) => {

@@ -1,7 +1,7 @@
 import { base64id } from "./contrib/base64id";
 import transports from "./transports";
 import { EventEmitter } from "events";
-import { Socket } from "./socket";
+import { MAX_TIMER_DELAY, Socket } from "./socket";
 import debugModule from "debug";
 import { serialize } from "cookie";
 import {
@@ -555,12 +555,15 @@ export abstract class BaseServer extends EventEmitter {
       return session.close();
     }
 
-    const timeout = setTimeout(() => {
-      debug(
-        "the client failed to establish a bidirectional stream in the given period",
-      );
-      session.close();
-    }, this.opts.upgradeTimeout);
+    const timeout = setTimeout(
+      () => {
+        debug(
+          "the client failed to establish a bidirectional stream in the given period",
+        );
+        session.close();
+      },
+      Math.min(this.opts.upgradeTimeout, MAX_TIMER_DELAY),
+    );
 
     const streamReader = session.incomingBidirectionalStreams.getReader();
     const result = await streamReader.read();

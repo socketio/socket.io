@@ -9,6 +9,9 @@ import type transports from "./transports";
 
 const debug = debugModule("engine:socket");
 
+// the maximum delay of setTimeout() (about 24.8 days), a larger value makes the timer fire immediately
+export const MAX_TIMER_DELAY = 2147483647;
+
 export interface SendOptions {
   compress?: boolean;
 }
@@ -234,15 +237,18 @@ export class Socket extends EventEmitter {
    * @private
    */
   private schedulePing() {
-    this.pingIntervalTimer = setTimeout(() => {
-      debug(
-        "writing ping packet - expecting pong within %sms",
-        this.server.opts.pingTimeout,
-      );
-      this.hasRefreshedPingTimeout = false;
-      this.sendPacket("ping");
-      this.resetPingTimeout();
-    }, this.server.opts.pingInterval);
+    this.pingIntervalTimer = setTimeout(
+      () => {
+        debug(
+          "writing ping packet - expecting pong within %sms",
+          this.server.opts.pingTimeout,
+        );
+        this.hasRefreshedPingTimeout = false;
+        this.sendPacket("ping");
+        this.resetPingTimeout();
+      },
+      Math.min(this.server.opts.pingInterval, MAX_TIMER_DELAY),
+    );
   }
 
   /**
@@ -257,9 +263,12 @@ export class Socket extends EventEmitter {
         if (this.readyState === "closed") return;
         this.onClose("ping timeout");
       },
-      this.protocol === 3
-        ? this.server.opts.pingInterval + this.server.opts.pingTimeout
-        : this.server.opts.pingTimeout,
+      Math.min(
+        this.protocol === 3
+          ? this.server.opts.pingInterval + this.server.opts.pingTimeout
+          : this.server.opts.pingTimeout,
+        MAX_TIMER_DELAY,
+      ),
     );
   }
 
@@ -325,13 +334,16 @@ export class Socket extends EventEmitter {
     this.upgrading = true;
 
     // set transport upgrade timer
-    const upgradeTimeoutTimer = setTimeout(() => {
-      debug("client did not complete upgrade - closing transport");
-      cleanup();
-      if ("open" === transport.readyState) {
-        transport.close();
-      }
-    }, this.server.opts.upgradeTimeout);
+    const upgradeTimeoutTimer = setTimeout(
+      () => {
+        debug("client did not complete upgrade - closing transport");
+        cleanup();
+        if ("open" === transport.readyState) {
+          transport.close();
+        }
+      },
+      Math.min(this.server.opts.upgradeTimeout, MAX_TIMER_DELAY),
+    );
 
     let checkIntervalTimer;
 
