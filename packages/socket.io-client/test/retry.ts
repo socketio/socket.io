@@ -111,6 +111,32 @@ describe("retry", () => {
     });
   });
 
+  it("should not emit a packet twice when handling a buffered event", () => {
+    return wrap((done) => {
+      const socket = io(BASE_URL, {
+        forceNew: true,
+        retries: 1,
+        ackTimeout: 1000,
+      });
+
+      // During recovery, missed events arrive before the CONNECT packet.
+      socket.receiveBuffer.push(["missed"]);
+
+      const sent: string[] = [];
+      socket.onAnyOutgoing((event) => sent.push(event));
+
+      socket.on("missed", () => {
+        socket.emit("echo", 1, (err, value) => {
+          expect(err).to.be(null);
+          expect(value).to.eql(1);
+          expect(sent).to.eql(["echo"]);
+
+          success(done, socket);
+        });
+      });
+    });
+  });
+
   it("should not emit a packet twice in the 'connect' handler", () => {
     return wrap((done) => {
       const socket = io(BASE_URL, {

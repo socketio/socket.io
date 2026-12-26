@@ -840,8 +840,11 @@ export class Socket<
     this.recovered = !!pid && this._pid === pid;
     this._pid = pid; // defined only if connection state recovery is enabled
     this.connected = true;
+
+    // Only force a retry for a packet still pending from the previous connection.
+    const wasPending = this._queue[0]?.pending;
     this.emitBuffered();
-    this._drainQueue(true);
+    this._drainQueue(wasPending);
     this.emitReserved("connect");
   }
 
