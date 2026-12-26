@@ -764,7 +764,13 @@ export class Server extends BaseServer {
 
         debug("writing headers: %j", additionalHeaders);
         Object.keys(additionalHeaders).forEach((key) => {
-          headersArray.push(`${key}: ${additionalHeaders[key]}`);
+          const value = additionalHeaders[key];
+          if (Array.isArray(value)) {
+            // one line per value, as Node.js does (required for the "Set-Cookie" header)
+            value.forEach((val) => headersArray.push(`${key}: ${val}`));
+          } else {
+            headersArray.push(`${key}: ${value}`);
+          }
         });
       });
     }

@@ -51,6 +51,54 @@ describe("middlewares", () => {
     });
   });
 
+  it("should send one header line per value when a middleware sets several cookies (polling)", (done) => {
+    const engine = listen((port) => {
+      engine.use((req, res, next) => {
+        res.setHeader("set-cookie", ["foo=1; Path=/", "bar=2; Path=/"]);
+        next();
+      });
+
+      request
+        .get(`http://localhost:${port}/engine.io/`)
+        .query({ EIO: 4, transport: "polling" })
+        .end((err, res) => {
+          expect(err).to.be(null);
+          expect(res.headers["set-cookie"]).to.eql([
+            "foo=1; Path=/",
+            "bar=2; Path=/",
+          ]);
+
+          success(done, engine);
+        });
+    });
+  });
+
+  it("should send one header line per value when a middleware sets several cookies (websocket)", (done) => {
+    const engine = listen((port) => {
+      engine.use((req, res, next) => {
+        res.setHeader("set-cookie", ["foo=1; Path=/", "bar=2; Path=/"]);
+        next();
+      });
+
+      const socket = new WebSocket(
+        `ws://localhost:${port}/engine.io/?EIO=4&transport=websocket`,
+      );
+
+      socket.on("upgrade", (res) => {
+        expect(res.headers["set-cookie"]).to.eql([
+          "foo=1; Path=/",
+          "bar=2; Path=/",
+        ]);
+
+        success(done, engine);
+      });
+
+      socket.on("open", () => {
+        socket.close();
+      });
+    });
+  });
+
   it("should expose EventEmitter methods on the response object during upgrade (regression for pino-http)", (done) => {
     const engine = listen((port) => {
       engine.use((req, res, next) => {
