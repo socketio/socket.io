@@ -1,4 +1,6 @@
 import { Adapter, SessionAwareAdapter } from "../lib";
+import { encode } from "../lib/contrib/yeast";
+import { install } from "@sinonjs/fake-timers";
 import expect = require("expect.js");
 
 describe("socket.io-adapter", () => {
@@ -550,6 +552,133 @@ describe("socket.io-adapter", () => {
       const session = await adapter.restoreSession("abc", "def");
 
       expect(session).to.be(null);
+    });
+
+    describe("with purged packets", () => {
+      const MINUTE = 60 * 1000;
+
+      let clock;
+
+      beforeEach(() => {
+        clock = install({
+          now: Date.now(),
+          toFake: ["Date", "setInterval", "clearInterval"],
+        });
+      });
+
+      afterEach(() => {
+        clock.uninstall();
+      });
+
+      function createAdapter() {
+        return new SessionAwareAdapter({
+          server: {
+            encoder: {
+              encode(packet) {
+                return packet;
+              },
+            },
+            engine: {
+              opts: {
+                pingInterval: 25_000,
+                pingTimeout: 20_000,
+              },
+            },
+            opts: {
+              connectionStateRecovery: {
+                maxDisconnectionDuration: 2 * MINUTE,
+              },
+            },
+          },
+        });
+      }
+
+      function broadcast(adapter, event: string, rooms: string[] = []) {
+        const data = [event];
+        adapter.broadcast(
+          { nsp: "/", type: 2, data },
+          { rooms: new Set(rooms), except: new Set() },
+        );
+        return data[1]; // the offset
+      }
+
+      function persistSession(adapter) {
+        adapter.persistSession({
+          sid: "abc",
+          pid: "def",
+          data: "ghi",
+          rooms: ["r1"],
+        });
+      }
+
+      it("should restore a session whose last packet was purged", async () => {
+        const adapter = createAdapter();
+        const offset = broadcast(adapter, "hello");
+
+        clock.tick(10 * MINUTE);
+        persistSession(adapter);
+        clock.tick(MINUTE);
+
+        const session = await adapter.restoreSession("def", offset);
+
+        expect(session).to.not.be(null);
+        expect(session.sid).to.eql("abc");
+        expect(session.missedPackets).to.eql([]);
+      });
+
+      it("should restore the missed packets when the last packet was purged", async () => {
+        const adapter = createAdapter();
+        const offset = broadcast(adapter, "hello");
+        broadcast(adapter, "purged", ["r2"]);
+
+        clock.tick(10 * MINUTE);
+        broadcast(adapter, "undetected"); // the connection is dead, but the server does not know it yet
+        clock.tick(45 * 1000);
+        persistSession(adapter);
+        broadcast(adapter, "missed", ["r1"]);
+        broadcast(adapter, "other room", ["r2"]);
+        clock.tick(2 * MINUTE);
+
+        const session = await adapter.restoreSession("def", offset);
+
+        expect(session).to.not.be(null);
+        expect(session.missedPackets.map(([event]) => event)).to.eql([
+          "undetected",
+          "missed",
+        ]);
+      });
+
+      it("should not restore an expired session", async () => {
+        const adapter = createAdapter();
+        const offset = broadcast(adapter, "hello");
+
+        clock.tick(10 * MINUTE);
+        persistSession(adapter);
+        clock.tick(2 * MINUTE + 1);
+
+        expect(await adapter.restoreSession("def", offset)).to.be(null);
+      });
+
+      it("should not restore a session with an unknown offset", async () => {
+        const adapter = createAdapter();
+        const beforeCreation = encode(Date.now() - 1);
+        broadcast(adapter, "hello");
+
+        clock.tick(10 * MINUTE);
+        persistSession(adapter);
+        const notPurged = encode(Date.now());
+
+        for (const offset of [
+          "",
+          "hello",
+          "welcome",
+          "not an offset",
+          beforeCreation,
+          notPurged,
+        ]) {
+          expect(await adapter.restoreSession("def", offset)).to.be(null);
+        }
+      });
     });
   });
 });
