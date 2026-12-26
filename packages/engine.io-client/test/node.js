@@ -197,6 +197,28 @@ describe("node.js", () => {
       });
     });
 
+    it("should close when reading a poll response fails after open", (done) => {
+      const error = new Error("body read failed");
+      const socket = new Socket({ transports: [Fetch] });
+      socket.on("open", () => {
+        globalThis.fetch = async () => ({
+          ok: true,
+          text: () => Promise.reject(error),
+        });
+      });
+
+      let transportError;
+      socket.on("error", (err) => {
+        transportError = err;
+      });
+      socket.on("close", (reason, details) => {
+        expect(reason).to.eql("transport error");
+        expect(details).to.be(transportError);
+        expect(transportError.description).to.be(error);
+        done();
+      });
+    });
+
     it("should send same-origin cookies with withCredentials: false", (done) => {
       const socket = new Socket({
         transports: [Fetch],
