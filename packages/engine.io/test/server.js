@@ -3619,6 +3619,56 @@ describe("server", () => {
     });
   });
 
+  describe("permessage-deflate", () => {
+    it("should disable compression per message", function (done) {
+      if (process.env.EIO_WS_ENGINE !== undefined) {
+        return this.skip();
+      }
+      const engine = listen(
+        { transports: ["websocket"], perMessageDeflate: true },
+        (port) => {
+          const data = "a".repeat(10_000);
+
+          engine.on("connection", (conn) => {
+            conn.on("message", (msg) => {
+              conn.send(data, { compress: msg === "compressed" });
+            });
+          });
+
+          const EIO = process.env.EIO_CLIENT === "3" ? 3 : 4;
+          const socket = new WebSocket(
+            `ws://localhost:${port}/engine.io/?EIO=${EIO}&transport=websocket`,
+          );
+          let bytesRead;
+
+          // send a message to the server, and return the size of the response on the wire
+          const request = (msg, callback) => {
+            bytesRead = socket._socket.bytesRead;
+            socket.once("message", (response) => {
+              expect(response.toString()).to.eql("4" + data);
+              callback(socket._socket.bytesRead - bytesRead);
+            });
+            socket.send("4" + msg);
+          };
+
+          // handshake
+          socket.once("message", () => {
+            request("compressed", (size) => {
+              expect(size).to.be.lessThan(1000);
+
+              request("uncompressed", (size) => {
+                expect(size).to.be.greaterThan(10_000);
+
+                socket.close();
+                done();
+              });
+            });
+          });
+        },
+      );
+    });
+  });
+
   describe("extraHeaders", function () {
     this.timeout(5000);
 
