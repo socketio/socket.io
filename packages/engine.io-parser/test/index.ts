@@ -263,6 +263,25 @@ describe("engine.io-parser", () => {
         expect(areArraysEqual(value.data, Uint8Array.of(1, 2, 3))).to.be(true);
       });
 
+      it("should decode a fragmented binary packet followed by a ping in the last chunk", async () => {
+        const stream = createPacketDecoderStream(1e6, "arraybuffer");
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+
+        writer.write(Uint8Array.of(134, 1, 2));
+        writer.write(Uint8Array.of(3, 4));
+        writer.write(Uint8Array.of(5, 6, 1, 50));
+
+        const { value } = await reader.read();
+        expect(value.type).to.eql("message");
+        expect(
+          areArraysEqual(value.data, Uint8Array.of(1, 2, 3, 4, 5, 6)),
+        ).to.be(true);
+
+        const pingPacket = await reader.read();
+        expect(pingPacket.value).to.eql({ type: "ping" });
+      });
+
       it("should decode a binary packet (ArrayBuffer) (medium)", async () => {
         const stream = createPacketDecoderStream(1e6, "arraybuffer");
         const payload = new Uint8Array(12345);

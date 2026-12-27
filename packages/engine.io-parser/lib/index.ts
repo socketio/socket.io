@@ -89,15 +89,22 @@ function concatChunks(chunks: Uint8Array[], size: number) {
     return chunks.shift()!;
   }
   const buffer = new Uint8Array(size);
-  let j = 0;
-  for (let i = 0; i < size; i++) {
-    buffer[i] = chunks[0][j++];
-    if (j === chunks[0].length) {
-      chunks.shift();
-      j = 0;
+  let offset = 0;
+  while (offset < size) {
+    const chunk = chunks[0];
+    if (chunk.length === 0 || chunk.length > size - offset) {
+      break;
     }
+    buffer.set(chunk, offset);
+    offset += chunk.length;
+    chunks.shift();
   }
-  if (chunks.length && j < chunks[0].length) {
+  if (offset < size && chunks[0].length > 0) {
+    // Avoid creating a temporary view for short reads such as packet headers.
+    let j = 0;
+    for (let i = offset; i < size; i++) {
+      buffer[i] = chunks[0][j++];
+    }
     chunks[0] = chunks[0].slice(j);
   }
   return buffer;
