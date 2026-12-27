@@ -56,6 +56,18 @@ export class WebSocket extends Transport {
           packet.options.wsPreEncodedFrame,
           isLast ? this._onSentLast : this._onSent,
         );
+      } else if (
+        this.opts.perMessageDeflate &&
+        packet.options?.compress === false
+      ) {
+        // compression is enabled by default in the "ws" package
+        this.parser.encodePacket(packet, this.supportsBinary, (data) => {
+          this.socket.send(
+            data,
+            { compress: false },
+            isLast ? this._onSentLast : this._onSent,
+          );
+        });
       } else {
         this.parser.encodePacket(
           packet,
