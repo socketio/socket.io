@@ -1,5 +1,5 @@
 import { EventEmitter } from "events";
-import { yeast } from "./contrib/yeast";
+import { decode, yeast } from "./contrib/yeast";
 import * as WebSocket from "ws";
 
 // @ts-expect-error
@@ -411,6 +411,11 @@ export class SessionAwareAdapter extends Adapter {
 
   private sessions: Map<PrivateSessionId, SessionWithTimestamp> = new Map();
   private packets: PersistedPacket[] = [];
+  private readonly createdAt = Date.now();
+  /**
+   * The date of the most recent packet that was removed from the list.
+   */
+  private lastPurgedAt = 0;
 
   constructor(readonly nsp: any) {
     super(nsp);
@@ -425,9 +430,13 @@ export class SessionAwareAdapter extends Adapter {
           this.sessions.delete(sessionId);
         }
       });
+      // a dead connection is only detected after the heartbeat delay, so the packets emitted during that period may not
+      // have been received by the client and must be kept a bit longer than the sessions
+      const packetThreshold = threshold - this.heartbeatDelay();
       for (let i = this.packets.length - 1; i >= 0; i--) {
-        const hasExpired = this.packets[i].emittedAt < threshold;
+        const hasExpired = this.packets[i].emittedAt < packetThreshold;
         if (hasExpired) {
+          this.lastPurgedAt = this.packets[i].emittedAt;
           this.packets.splice(0, i + 1);
           break;
         }
@@ -459,10 +468,11 @@ export class SessionAwareAdapter extends Adapter {
       return null;
     }
     const index = this.packets.findIndex((packet) => packet.id === offset);
-    if (index === -1) {
-      // the offset may be too old
+    if (index === -1 && !this.wasPurged(offset)) {
+      // the offset is unknown
       return null;
     }
+    // if the packet was purged, then the index is -1 and all the remaining packets were emitted after it
     const missedPackets = [];
     for (let i = index + 1; i < this.packets.length; i++) {
       const packet = this.packets[i];
@@ -474,6 +484,26 @@ export class SessionAwareAdapter extends Adapter {
       ...session,
       missedPackets,
     });
+  }
+
+  /**
+   * The maximum duration before a dead connection is detected by the server.
+   */
+  private heartbeatDelay(): number {
+    // the engine is not attached yet when the adapter of the main namespace is created
+    const { pingInterval = 25_000, pingTimeout = 20_000 } =
+      this.nsp.server.engine?.opts || {};
+    return pingInterval + pingTimeout;
+  }
+
+  /**
+   * Whether the offset matches a packet that was emitted by this adapter, but has since been removed from the list.
+   *
+   * @param offset - the ID of the last packet processed by the client, which starts with its encoded creation date
+   */
+  private wasPurged(offset: string): boolean {
+    const emittedAt = decode(offset.split(".")[0]);
+    return emittedAt >= this.createdAt && emittedAt <= this.lastPurgedAt;
   }
 
   override broadcast(packet: any, opts: BroadcastOptions) {
