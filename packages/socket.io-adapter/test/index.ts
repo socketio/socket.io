@@ -421,7 +421,18 @@ describe("socket.io-adapter", () => {
         },
         {
           rooms: new Set(["r1"]),
-          except: new Set(),
+        },
+      );
+
+      adapter.broadcast(
+        {
+          nsp: "/",
+          type: 2,
+          data: ["other room"],
+        },
+        {
+          rooms: new Set(["r3"]),
+          except: new Set(["r4"]),
         },
       );
 

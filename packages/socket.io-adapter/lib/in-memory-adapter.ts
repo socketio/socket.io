@@ -504,6 +504,8 @@ function shouldIncludePacket(
 ): boolean {
   const included =
     opts.rooms.size === 0 || sessionRooms.some((room) => opts.rooms.has(room));
-  const notExcluded = sessionRooms.every((room) => !opts.except.has(room));
-  return included && notExcluded;
+  return (
+    included &&
+    (!opts.except?.size || sessionRooms.every((room) => !opts.except.has(room)))
+  );
 }
