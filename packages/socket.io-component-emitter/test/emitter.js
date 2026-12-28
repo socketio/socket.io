@@ -229,6 +229,43 @@ describe('Emitter', function(){
   })
 })
 
+describe('symbol events', function(){
+  function verifySymbolEvents(Emitter) {
+    var emitter = new Emitter;
+    var event = Symbol('tick');
+    var other = Symbol('tick');
+    var calls = [];
+
+    function onTick(value) { calls.push(value); }
+    function onceTick(value) { calls.push('once', value); }
+
+    emitter.on(event, onTick);
+    emitter.once(event, onceTick);
+    emitter.on(other, onTick);
+    emitter.listeners(event).length.should.eql(2);
+
+    emitter.emit(event, 1);
+    emitter.emit(event, 2);
+    emitter.off(event, onTick);
+    emitter.hasListeners(event).should.be.false;
+    emitter.emit(event, 3);
+    emitter.emit(other, 4);
+    emitter.off(other);
+    emitter.hasListeners(other).should.be.false;
+
+    calls.should.eql([1, 'once', 1, 2, 4]);
+  }
+
+  it('should work through the CommonJS entry point', function(){
+    verifySymbolEvents(Emitter);
+  })
+
+  it('should work through the ES module entry point', async function(){
+    var { Emitter } = await import('../lib/esm/index.js');
+    verifySymbolEvents(Emitter);
+  })
+})
+
 describe('Emitter(obj)', function(){
   it('should mixin', function(done){
     var proto = {};
