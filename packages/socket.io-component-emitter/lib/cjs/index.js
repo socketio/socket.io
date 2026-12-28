@@ -30,6 +30,10 @@ function mixin(obj) {
   return obj;
 }
 
+function eventKey(event) {
+  return typeof event === 'symbol' ? event : '$' + event;
+}
+
 /**
  * Listen on the given `event` with `fn`.
  *
@@ -42,8 +46,8 @@ function mixin(obj) {
 Emitter.prototype.on =
 Emitter.prototype.addEventListener = function(event, fn){
   this._callbacks = this._callbacks || {};
-  (this._callbacks['$' + event] = this._callbacks['$' + event] || [])
-    .push(fn);
+  var key = eventKey(event);
+  (this._callbacks[key] = this._callbacks[key] || []).push(fn);
   return this;
 };
 
@@ -91,12 +95,13 @@ Emitter.prototype.removeEventListener = function(event, fn){
   }
 
   // specific event
-  var callbacks = this._callbacks['$' + event];
+  var key = eventKey(event);
+  var callbacks = this._callbacks[key];
   if (!callbacks) return this;
 
   // remove all handlers
   if (1 == arguments.length) {
-    delete this._callbacks['$' + event];
+    delete this._callbacks[key];
     return this;
   }
 
@@ -113,7 +118,7 @@ Emitter.prototype.removeEventListener = function(event, fn){
   // Remove event specific arrays for event types that no
   // one is subscribed for to avoid memory leak.
   if (callbacks.length === 0) {
-    delete this._callbacks['$' + event];
+    delete this._callbacks[key];
   }
 
   return this;
@@ -131,7 +136,7 @@ Emitter.prototype.emit = function(event){
   this._callbacks = this._callbacks || {};
 
   var args = new Array(arguments.length - 1)
-    , callbacks = this._callbacks['$' + event];
+    , callbacks = this._callbacks[eventKey(event)];
 
   for (var i = 1; i < arguments.length; i++) {
     args[i - 1] = arguments[i];
@@ -160,7 +165,7 @@ Emitter.prototype.emitReserved = Emitter.prototype.emit;
 
 Emitter.prototype.listeners = function(event){
   this._callbacks = this._callbacks || {};
-  return this._callbacks['$' + event] || [];
+  return this._callbacks[eventKey(event)] || [];
 };
 
 /**
