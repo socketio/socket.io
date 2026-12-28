@@ -300,10 +300,21 @@ export class BroadcastOperator<EmitEvents extends EventsMap, SocketData>
       },
     );
 
-    this.adapter.serverCount().then((serverCount) => {
-      expectedServerCount = serverCount;
-      checkCompleteness();
-    });
+    this.adapter.serverCount().then(
+      (serverCount) => {
+        expectedServerCount = serverCount;
+        checkCompleteness();
+      },
+      (err) => {
+        // the servers cannot be counted (for example Redis is down): report it instead of crashing
+        if (timedOut) return;
+        clearTimeout(timer);
+        ack.apply(this, [
+          err,
+          this.flags.expectSingleResponse ? null : responses,
+        ]);
+      },
+    );
 
     return true;
   }

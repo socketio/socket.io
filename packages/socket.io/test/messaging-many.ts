@@ -544,6 +544,20 @@ describe("messaging many", () => {
     });
   });
 
+  it("should report an error when the adapter cannot count the servers", (done) => {
+    const io = new Server(0);
+    io.of("/").adapter.serverCount = () =>
+      Promise.reject(new Error("connection is closed"));
+
+    io.timeout(200).emit("some event", (err, responses) => {
+      expect(err).to.be.an(Error);
+      expect(err.message).to.be("connection is closed");
+      expect(responses).to.have.length(0);
+
+      success(done, io);
+    });
+  });
+
   it("should broadcast and return if the packet is sent to 0 client", (done) => {
     const io = new Server(0);
     const socket1 = createClient(io, "/", { multiplex: false });
