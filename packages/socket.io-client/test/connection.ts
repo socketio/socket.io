@@ -233,6 +233,28 @@ describe("connection", () => {
     });
   });
 
+  it("should reconnect when the connection is closed before being established", () => {
+    return wrap((done) => {
+      const manager = new Manager(BASE_URL, {
+        timeout: false,
+        reconnectionDelay: 10,
+      });
+      const socket = manager.socket("/");
+
+      manager.once("error", (err) => {
+        expect(err).to.be.an(Error);
+
+        socket.once("connect", () => {
+          success(done, socket);
+        });
+      });
+
+      // for example, when the "offline" event is fired in the browser
+      // @ts-ignore onClose() is protected
+      manager.engine.transport.onClose();
+    });
+  });
+
   it("should attempt reconnects after a failed reconnect", () => {
     return wrap((done) => {
       const manager = new Manager(BASE_URL, {

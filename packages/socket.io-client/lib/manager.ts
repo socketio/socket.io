@@ -357,6 +357,11 @@ export class Manager<
     // emit `error`
     const errorSub = on(socket, "error", onError);
 
+    // the connection may also be closed without any error before being established
+    const closeSub = on(socket, "close", (reason) => {
+      onError(new Error(reason));
+    });
+
     if (false !== this._timeout) {
       const timeout = this._timeout;
       debug("connect attempt will timeout after %d", timeout);
@@ -380,6 +385,7 @@ export class Manager<
 
     this.subs.push(openSubDestroy);
     this.subs.push(errorSub);
+    this.subs.push(closeSub);
 
     return this;
   }
