@@ -65,7 +65,12 @@ export class WebSocket extends Transport {
   doClose(fn) {
     debug("closing");
     fn && fn();
-    // call fn first since socket.end() immediately emits a "close" event
-    this.socket.end();
+    if (this.socket) {
+      // call fn first since socket.end() immediately emits a "close" event
+      this.socket.end();
+    } else {
+      // the WebSocket connection was never established (e.g. the client went away during the upgrade)
+      this.onClose();
+    }
   }
 }
