@@ -30,26 +30,31 @@ export function createAdapter(opts: Partial<ClusterAdapterOptions> = {}) {
 }
 
 export class NodeClusterAdapter extends ClusterAdapterWithHeartbeat {
+  private readonly onProcessMessage = (message: any) => {
+    const isValidSource = message?.source === MESSAGE_SOURCE;
+    if (!isValidSource) {
+      return debug("[%s] ignore unknown source", this.uid);
+    }
+
+    // note: this check should be done in the onMessage() handler
+    if (message.nsp !== this.nsp.name) {
+      return debug("[%s] ignore other namespace", this.uid);
+    }
+
+    this.onMessage(message);
+  };
+
   constructor(nsp: any, opts: ClusterAdapterOptions = {}) {
     super(nsp, opts);
-    process.on("message", (message: any) => {
-      const isValidSource = message?.source === MESSAGE_SOURCE;
-      if (!isValidSource) {
-        debug("[%s] ignore unknown source", this.uid);
-        return;
-      }
-
-      // note: this check should be done in the onMessage() handler
-      if (message.nsp !== this.nsp.name) {
-        debug("[%s] ignore other namespace", this.uid);
-        return;
-      }
-
-      this.onMessage(message);
-    });
+    process.on("message", this.onProcessMessage);
 
     // until https://github.com/socketio/socket.io/commit/f3e1f5ebdf59158d0c8d1e20f8230275617fb355 is released
     this.init();
+  }
+
+  override close() {
+    process.removeListener("message", this.onProcessMessage);
+    super.close();
   }
 
   protected override doPublish(message: ClusterMessage & { source: string }) {
@@ -84,7 +89,14 @@ export function setupPrimary() {
 
     // store the requester's uids (one per namespace) so that the response can be sent specifically to them
     worker[UIDS] = worker[UIDS] || new Set();
-    worker[UIDS].add(message.uid);
+    if (message.type === MessageType.ADAPTER_CLOSE) {
+      worker[UIDS].delete(message.uid);
+    } else if (message.requesterUid === undefined) {
+      worker[UIDS].add(message.uid);
+    } else if (!worker[UIDS].has(message.uid)) {
+      // A late acknowledgement would make the other workers count a closed adapter again.
+      return;
+    }
 
     switch (message.type) {
       case MessageType.FETCH_SOCKETS_RESPONSE:

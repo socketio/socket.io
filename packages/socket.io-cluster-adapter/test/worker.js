@@ -16,8 +16,31 @@ io.on("connection", (socket) => {
 
 const customNamespace = io.of("/custom");
 
+customNamespace.on("close before acknowledgement", (ack) => {
+  customNamespace.adapter.close();
+  ack("late");
+  // The default namespace stays open. Its message follows the acknowledgement.
+  io.serverSideEmit("adapter closed");
+});
+
 process.on("message", async (msg) => {
   switch (msg) {
+    case "close before acknowledgement":
+      io.on("adapter closed", async () => {
+        process.send({
+          serverCount: await customNamespace.adapter.serverCount(),
+        });
+      });
+      customNamespace.serverSideEmit("close before acknowledgement", () => {});
+      break;
+    case "close adapter": {
+      const listeners = process.listeners("message");
+      const namespace = io.of("/temporary");
+      namespace.adapter.close();
+      expect(process.listeners("message")).to.eql(listeners);
+      process.send("ok");
+      break;
+    }
     case "broadcasts to all clients":
       io.emit("test", 1, "2", Buffer.from([3, 4]));
       break;
