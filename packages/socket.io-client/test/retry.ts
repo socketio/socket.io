@@ -163,19 +163,19 @@ describe("retry", () => {
 
       socket.on("connect", () => {
         socket.emit("echo", null);
+
+        setTimeout(() => {
+          expect(sent).to.eql(["0", '20["echo",null]']);
+
+          expect(received.length).to.eql(3);
+          // 1: engine.io OPEN packet
+          // 2: socket.io CONNECT packet
+          // 3: ack packet
+          expect(received[2]).to.eql("30[null]");
+
+          success(done, socket);
+        }, 100);
       });
-
-      setTimeout(() => {
-        expect(sent).to.eql(["0", '20["echo",null]']);
-
-        expect(received.length).to.eql(3);
-        // 1: engine.io OPEN packet
-        // 2: socket.io CONNECT packet
-        // 3: ack packet
-        expect(received[2]).to.eql("30[null]");
-
-        success(done, socket);
-      }, 100);
     });
   });
 
