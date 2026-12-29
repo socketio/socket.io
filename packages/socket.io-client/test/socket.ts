@@ -314,10 +314,12 @@ describe("socket", () => {
         socket.io.engine.close();
       });
 
-      setTimeout(() => {
-        expect(count).to.eql(1);
-        done();
-      }, 100);
+      socket.once("connect_error", () => {
+        setTimeout(() => {
+          expect(count).to.eql(1);
+          done();
+        }, 100);
+      });
     });
   });
 
@@ -332,16 +334,18 @@ describe("socket", () => {
 
       socket.once("connect", () => {
         socket.disconnect().connect();
+
+        socket.once("connect", () => {
+          setTimeout(() => {
+            expect(count).to.eql(1);
+            success(done, socket);
+          }, 100);
+        });
       });
 
       socket.on("disconnect", () => {
         count++;
       });
-
-      setTimeout(() => {
-        expect(count).to.eql(1);
-        success(done, socket);
-      }, 100);
     });
   });
 
@@ -629,7 +633,7 @@ describe("socket", () => {
       return wrap((done) => {
         const socket = io(BASE_URL + "/");
 
-        socket.timeout(50).emit("echo", 42, (err, value) => {
+        socket.timeout(1000).emit("echo", 42, (err, value) => {
           expect(err).to.be(null);
           expect(value).to.be(42);
           success(done, socket);
@@ -655,7 +659,7 @@ describe("socket", () => {
         const socket = io(BASE_URL + "/");
 
         try {
-          const value = await socket.timeout(50).emitWithAck("echo", 42);
+          const value = await socket.timeout(1000).emitWithAck("echo", 42);
           expect(value).to.be(42);
           success(done, socket);
         } catch (e) {

@@ -165,9 +165,9 @@ describe("connection", () => {
         done();
       });
 
-      setTimeout(() => {
+      socket.once("connect", () => {
         socket.io.engine.close();
-      }, 100);
+      });
     });
   });
 
@@ -200,10 +200,10 @@ describe("connection", () => {
             socket.disconnect();
             done();
           });
-          socket.connect();
-          setTimeout(() => {
+          socket.once("connect", () => {
             socket.io.engine.close();
-          }, 100);
+          });
+          socket.connect();
         });
     });
   });
@@ -370,9 +370,9 @@ describe("connection", () => {
         socket1.disconnect();
       });
 
-      setTimeout(() => {
+      socket2.once("connect", () => {
         manager.engine.close();
-      }, 100);
+      });
     });
   });
 
