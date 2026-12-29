@@ -588,6 +588,10 @@ export class Socket<
     if (!this.connected || this._queue.length === 0) {
       return;
     }
+    if (this.io.engine?._hasPingExpired()) {
+      debug("the heartbeat has expired, waiting for the reconnection");
+      return;
+    }
     const packet = this._queue[0];
     if (packet.pending && !force) {
       debug(
