@@ -60,6 +60,26 @@ describe("Buffer", () => {
     });
   });
 
+  it("passes the property name and array index to toJSON() for binary events", () => {
+    const file = Buffer.from("abc");
+    const value = {
+      toJSON(key) {
+        return key === "file" ? file : key;
+      },
+    };
+
+    const encoded = new Encoder().encode({
+      type: PacketType.EVENT,
+      data: ["upload", { file: value }, value],
+      nsp: "/",
+    });
+
+    expect(encoded).to.eql([
+      '51-["upload",{"file":{"_placeholder":true,"num":0}},"2"]',
+      file,
+    ]);
+  });
+
   it("throws an error when adding an attachment with an invalid 'num' attribute (string)", () => {
     const decoder = new Decoder();
 
