@@ -35,6 +35,17 @@ type CloseReason =
   | "ping timeout"
   | "parse error";
 
+interface LeavingState {
+  /**
+   * Whether the client has already sent another CONNECT packet for the same namespace.
+   */
+  shouldReconnect: boolean;
+  /**
+   * The auth payload of the last CONNECT packet.
+   */
+  auth?: Record<string, unknown>;
+}
+
 export class Client<
   ListenEvents extends EventsMap,
   EmitEvents extends EventsMap,
@@ -60,6 +71,10 @@ export class Client<
     string,
     Socket<ListenEvents, EmitEvents, ServerSideEvents, SocketData>
   > = new Map();
+  /**
+   * The namespaces whose DISCONNECT packet will be processed on the next tick.
+   */
+  private readonly leavingNsps = new Map<string, LeavingState>();
   private connectTimeout?: NodeJS.Timeout;
 
   /**
@@ -279,21 +294,68 @@ export class Client<
   private ondecoded(packet: Packet): void {
     const { namespace, authPayload } = this._parseNamespace(packet);
     const socket = this.nsps.get(namespace);
+    const leavingState = this.leavingNsps.get(namespace);
 
     if (!socket && packet.type === PacketType.CONNECT) {
       this.connect(namespace, authPayload);
+    } else if (leavingState && packet.type === PacketType.CONNECT) {
+      // the client joins the namespace again, so the DISCONNECT packet must be processed first
+      this.connectAfterLeaving(namespace, leavingState, authPayload);
     } else if (
       socket &&
       packet.type !== PacketType.CONNECT &&
-      packet.type !== PacketType.CONNECT_ERROR
+      packet.type !== PacketType.CONNECT_ERROR &&
+      // the client must wait for the response to its CONNECT packet
+      !leavingState?.shouldReconnect
     ) {
-      process.nextTick(function () {
+      if (packet.type === PacketType.DISCONNECT) {
+        this.leavingNsps.set(namespace, { shouldReconnect: false });
+      }
+      process.nextTick(() => {
+        if (packet.type === PacketType.DISCONNECT) {
+          this.leavingNsps.delete(namespace);
+        }
         socket._onpacket(packet);
       });
     } else {
       debug("invalid state (packet type: %s)", packet.type);
       this.close();
     }
+  }
+
+  /**
+   * Connects a client to a namespace, once the previous DISCONNECT packet is processed.
+   *
+   * @private
+   */
+  private connectAfterLeaving(
+    name: string,
+    state: LeavingState,
+    auth?: Record<string, unknown>,
+  ): void {
+    state.auth = auth;
+    if (state.shouldReconnect) {
+      // already scheduled, only the last CONNECT packet is used
+      return;
+    }
+    state.shouldReconnect = true;
+
+    process.nextTick(() => {
+      if (this.conn.readyState !== "open") {
+        return;
+      }
+      if (this.nsps.has(name)) {
+        debug("the previous DISCONNECT packet could not be processed");
+        this.close();
+        return;
+      }
+      // same as in the ondata() method
+      try {
+        this.connect(name, state.auth);
+      } catch (e) {
+        this.onerror(e);
+      }
+    });
   }
 
   private _parseNamespace(packet: Packet) {
