@@ -252,35 +252,61 @@ export class uServer extends BaseServer {
 
       this.emit("headers", additionalHeaders, req);
 
-      res.cork(() => {
-        // calling writeStatus() triggers the flushing of any header added in a middleware
-        req.res.writeStatus("101 Switching Protocols");
+      try {
+        res.cork(() => {
+          // calling writeStatus() triggers the flushing of any header added in a middleware
+          req.res.writeStatus("101 Switching Protocols");
 
-        Object.keys(additionalHeaders).forEach((key) => {
-          req.res.writeHeader(key, additionalHeaders[key]);
+          Object.keys(additionalHeaders).forEach((key) => {
+            req.res.writeHeader(key, additionalHeaders[key]);
+          });
+
+          res.upgrade(
+            {
+              transport,
+              // only set when middlewares are registered (see _applyMiddlewares); used to emit "close" on the
+              // response object once the WebSocket connection actually closes (see the `close` handler below) —
+              // unlike the plain Node.js HTTP server, UWS does not expose a persistent socket to listen on here
+              response:
+                req.res instanceof ResponseWrapper ? req.res : undefined,
+            },
+            secWebSocketKey,
+            secWebSocketProtocol,
+            secWebSocketExtensions,
+            context,
+          );
         });
-
-        res.upgrade(
-          {
-            transport,
-            // only set when middlewares are registered (see _applyMiddlewares); used to emit "close" on the
-            // response object once the WebSocket connection actually closes (see the `close` handler below) —
-            // unlike the plain Node.js HTTP server, UWS does not expose a persistent socket to listen on here
-            response: req.res instanceof ResponseWrapper ? req.res : undefined,
+      } catch (err) {
+        // the client may have gone away while the request was handled asynchronously (e.g. by a middleware), in
+        // which case uWS throws when accessing the response
+        debug("upgrade failed: %s", err);
+        this.emit("connection_error", {
+          req,
+          code: Server.errors.BAD_REQUEST,
+          message: Server.errorMessages[Server.errors.BAD_REQUEST],
+          context: {
+            name: "UPGRADE_FAILURE",
+            error: err,
           },
-          secWebSocketKey,
-          secWebSocketProtocol,
-          secWebSocketExtensions,
-          context,
-        );
+        });
+        // discard the transport, so that the session (if any) is properly cleaned up
+        transport.close();
+      }
+    };
+
+    // the response might also be accessed after the client went away when the request is rejected, so the returned
+    // promise must not be left unhandled
+    const safeCallback = (errorCode, errorContext) => {
+      callback(errorCode, errorContext).catch((err) => {
+        debug("error while handling the upgrade request: %s", err);
       });
     };
 
     this._applyMiddlewares(req, res, (err) => {
       if (err) {
-        callback(Server.errors.BAD_REQUEST, { name: "MIDDLEWARE_FAILURE" });
+        safeCallback(Server.errors.BAD_REQUEST, { name: "MIDDLEWARE_FAILURE" });
       } else {
-        this.verify(req as unknown as EngineRequest, true, callback);
+        this.verify(req as unknown as EngineRequest, true, safeCallback);
       }
     });
   }

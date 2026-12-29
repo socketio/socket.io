@@ -1,4 +1,5 @@
-const { listen } = require("./common");
+const { listen, runHandshake } = require("./common");
+const net = require("net");
 const expect = require("expect.js");
 const request = require("superagent");
 const { WebSocket } = require("ws");
@@ -603,6 +604,90 @@ describe("middlewares", () => {
       });
       socket.on("close", () => {
         success(done, engine);
+      });
+    });
+  });
+  describe("aborted WebSocket upgrade", () => {
+    // sends a WebSocket upgrade request, then closes the TCP connection before the server answers
+    function sendUpgradeAndAbort(port, query) {
+      const socket = net.connect(port, "localhost", () => {
+        socket.write(
+          `GET /engine.io/?${query} HTTP/1.1\r\n` +
+            "Host: localhost\r\n" +
+            "Connection: Upgrade\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Sec-WebSocket-Version: 13\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+            "\r\n",
+        );
+        setTimeout(() => socket.destroy(), 10);
+      });
+      socket.on("error", () => {});
+    }
+
+    const isUws = process.env.EIO_WS_ENGINE === "uws";
+
+    let rejections;
+    const onRejection = (reason) => rejections.push(reason);
+
+    beforeEach(() => {
+      rejections = [];
+      process.on("unhandledRejection", onRejection);
+    });
+
+    afterEach(() => {
+      process.off("unhandledRejection", onRejection);
+    });
+
+    it("should not leave a session behind when the client goes away during an asynchronous middleware", (done) => {
+      const engine = listen((port) => {
+        const errors = [];
+
+        engine.on("connection_error", (err) => errors.push(err));
+
+        engine.use((req, res, next) => {
+          setTimeout(next, 50);
+        });
+
+        sendUpgradeAndAbort(port, "EIO=4&transport=websocket");
+
+        // the middleware is done after 50 ms (well before the heartbeat could close a leftover session)
+        setTimeout(() => {
+          expect(rejections).to.eql([]);
+          expect(engine.clientsCount).to.eql(0);
+
+          if (isUws) {
+            expect(errors.length).to.eql(1);
+            expect(errors[0].context.name).to.eql("UPGRADE_FAILURE");
+          }
+
+          success(done, engine);
+        }, 200);
+      });
+    });
+
+    it("should keep the polling session when the client goes away during an asynchronous middleware", (done) => {
+      const engine = listen((port) => {
+        engine.use((req, res, next) => {
+          setTimeout(next, 50);
+        });
+
+        runHandshake(port).then(({ sid }) => {
+          sendUpgradeAndAbort(port, `EIO=4&transport=websocket&sid=${sid}`);
+
+          // the middleware is done after 50 ms (well before the upgrade timeout could discard a leftover transport)
+          setTimeout(() => {
+            expect(rejections).to.eql([]);
+            expect(engine.clientsCount).to.eql(1);
+
+            const client = engine.clients[sid];
+            expect(client.transport.name).to.eql("polling");
+            expect(client.upgrading).to.eql(false);
+            expect(client.upgraded).to.eql(false);
+
+            success(done, engine);
+          }, 200);
+        }, done);
       });
     });
   });
