@@ -353,21 +353,6 @@ function bufferToString(buffer) {
 
 /**
  *
- * Converts a utf8.js encoded string to a buffer
- *
- * @api private
- */
-
-function stringToBuffer(string) {
-  var buf = Buffer.allocUnsafe(string.length);
-  for (var i = 0, l = string.length; i < l; i++) {
-    buf.writeUInt8(string.charCodeAt(i), i);
-  }
-  return buf;
-}
-
-/**
- *
  * Converts an ArrayBuffer to a Buffer
  *
  * @api private
@@ -409,21 +394,12 @@ function encodeOneBinaryPacket(p, doneCallback) {
 
   function onBinaryPacketEncode(packet) {
 
+    var isString = typeof packet === 'string';
+    if (isString) packet = Buffer.from(packet, 'utf8');
+
     var encodingLength = '' + packet.length;
-    var sizeBuffer;
-
-    if (typeof packet === 'string') {
-      sizeBuffer = Buffer.allocUnsafe(encodingLength.length + 2);
-      sizeBuffer[0] = 0; // is a string (not true binary = 0)
-      for (var i = 0; i < encodingLength.length; i++) {
-        sizeBuffer[i + 1] = parseInt(encodingLength[i], 10);
-      }
-      sizeBuffer[sizeBuffer.length - 1] = 255;
-      return doneCallback(null, Buffer.concat([sizeBuffer, stringToBuffer(packet)]));
-    }
-
-    sizeBuffer = Buffer.allocUnsafe(encodingLength.length + 2);
-    sizeBuffer[0] = 1; // is binary (true binary = 1)
+    var sizeBuffer = Buffer.allocUnsafe(encodingLength.length + 2);
+    sizeBuffer[0] = isString ? 0 : 1; // 0 = string, 1 = binary
     for (var i = 0; i < encodingLength.length; i++) {
       sizeBuffer[i + 1] = parseInt(encodingLength[i], 10);
     }
@@ -432,7 +408,7 @@ function encodeOneBinaryPacket(p, doneCallback) {
     doneCallback(null, Buffer.concat([sizeBuffer, packet]));
   }
 
-  encodePacket(p, true, true, onBinaryPacketEncode);
+  encodePacket(p, true, false, onBinaryPacketEncode);
 
 }
 

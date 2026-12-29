@@ -3,7 +3,7 @@ import { io, Manager, ManagerOptions } from "..";
 import hasCORS from "has-cors";
 import { install } from "@sinonjs/fake-timers";
 import textBlobBuilder from "text-blob-builder";
-import { BASE_URL, wrap } from "./support/util";
+import { BASE_URL, success, wrap } from "./support/util";
 import { nextTick } from "engine.io-client";
 
 describe("connection", () => {
@@ -165,9 +165,9 @@ describe("connection", () => {
         done();
       });
 
-      setTimeout(() => {
+      socket.once("connect", () => {
         socket.io.engine.close();
-      }, 100);
+      });
     });
   });
 
@@ -200,11 +200,58 @@ describe("connection", () => {
             socket.disconnect();
             done();
           });
-          socket.connect();
-          setTimeout(() => {
+          socket.once("connect", () => {
             socket.io.engine.close();
-          }, 100);
+          });
+          socket.connect();
         });
+    });
+  });
+
+  it("should keep reconnecting after open() is called while waiting for the next attempt", () => {
+    return wrap((done) => {
+      const manager = new Manager(BASE_URL, {
+        reconnectionDelay: 200,
+        randomizationFactor: 0,
+      });
+      const socket = manager.socket("/");
+
+      socket.once("connect", () => {
+        manager.engine.close();
+
+        // the manager is now waiting for its first reconnection attempt
+        manager.open();
+
+        socket.once("connect", () => {
+          manager.engine.close();
+
+          socket.once("connect", () => {
+            success(done, socket);
+          });
+        });
+      });
+    });
+  });
+
+  it("should reconnect when the connection is closed before being established", () => {
+    return wrap((done) => {
+      const manager = new Manager(BASE_URL, {
+        timeout: false,
+        reconnectionDelay: 10,
+      });
+      const socket = manager.socket("/");
+
+      manager.once("error", (err) => {
+        expect(err).to.be.an(Error);
+
+        socket.once("connect", () => {
+          success(done, socket);
+        });
+      });
+
+      // for example, when the "offline" event is fired in the browser
+      // @ts-ignore onClose() is protected
+      manager.engine.transport.onClose();
     });
   });
 
@@ -370,9 +417,9 @@ describe("connection", () => {
         socket1.disconnect();
       });
 
-      setTimeout(() => {
+      socket2.once("connect", () => {
         manager.engine.close();
-      }, 100);
+      });
     });
   });
 

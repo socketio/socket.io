@@ -140,6 +140,7 @@ export class Manager<
   private encoder: Encoder;
   private decoder: Decoder;
   private skipReconnect: boolean;
+  private reconnectTimer: NodeJS.Timeout | undefined;
 
   /**
    * `Manager` constructor.
@@ -319,6 +320,14 @@ export class Manager<
     debug("readyState %s", this._readyState);
     if (~this._readyState.indexOf("open")) return this;
 
+    if (this.reconnectTimer) {
+      debug("opening now instead of waiting for the next reconnection attempt");
+      this.clearTimeoutFn(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+      this._reconnecting = false;
+      this.backoff.reset();
+    }
+
     debug("opening %s", this.uri);
     this.engine = new Engine(this.uri, this.opts);
     const socket = this.engine;
@@ -348,6 +357,11 @@ export class Manager<
     // emit `error`
     const errorSub = on(socket, "error", onError);
 
+    // the connection may also be closed without any error before being established
+    const closeSub = on(socket, "close", (reason) => {
+      onError(new Error(reason));
+    });
+
     if (false !== this._timeout) {
       const timeout = this._timeout;
       debug("connect attempt will timeout after %d", timeout);
@@ -371,6 +385,7 @@ export class Manager<
 
     this.subs.push(openSubDestroy);
     this.subs.push(errorSub);
+    this.subs.push(closeSub);
 
     return this;
   }
@@ -589,6 +604,7 @@ export class Manager<
 
       this._reconnecting = true;
       const timer = this.setTimeoutFn(() => {
+        this.reconnectTimer = undefined;
         if (self.skipReconnect) return;
 
         debug("attempting reconnect");
@@ -609,6 +625,7 @@ export class Manager<
           }
         });
       }, delay);
+      this.reconnectTimer = timer;
 
       if (this.opts.autoUnref) {
         timer.unref();
@@ -616,6 +633,7 @@ export class Manager<
 
       this.subs.push(() => {
         this.clearTimeoutFn(timer);
+        this.reconnectTimer = undefined;
       });
     }
   }

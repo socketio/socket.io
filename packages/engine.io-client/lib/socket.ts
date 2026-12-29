@@ -1087,7 +1087,9 @@ export class Socket extends Emitter<
       this.readyState === "opening"
     ) {
       debug("trying next transport");
-      this.transports.shift();
+      // not necessarily the first one, if the rememberUpgrade option is enabled
+      const index = this.transports.indexOf(this.transport.name);
+      this.transports.splice(Math.max(index, 0), 1);
       return this._open();
     }
 

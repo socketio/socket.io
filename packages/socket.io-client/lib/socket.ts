@@ -588,6 +588,10 @@ export class Socket<
     if (!this.connected || this._queue.length === 0) {
       return;
     }
+    if (this.io.engine?._hasPingExpired()) {
+      debug("the heartbeat has expired, waiting for the reconnection");
+      return;
+    }
     const packet = this._queue[0];
     if (packet.pending && !force) {
       debug(
@@ -682,18 +686,22 @@ export class Socket<
    * @private
    */
   private _clearAcks() {
+    // the buffered packets are usually sorted by ack ID, so each search starts where the previous one ended (and wraps
+    // around, as the buffer might be updated by one of the handlers below)
+    let cursor = 0;
     Object.keys(this.acks).forEach((id) => {
-      const isBuffered = this.sendBuffer.some(
-        (packet) => String(packet.id) === id,
-      );
-      if (!isBuffered) {
-        // note: handlers that do not accept an error as first argument are ignored here
-        const ack = this.acks[id];
-        delete this.acks[id];
+      const buffer = this.sendBuffer;
+      for (let i = 0; i < buffer.length; i++) {
+        if (cursor >= buffer.length) cursor = 0;
+        if (String(buffer[cursor++]?.id) === id) return;
+      }
 
-        if (ack.withError) {
-          ack.call(this, new Error("socket has been disconnected"));
-        }
+      // note: handlers that do not accept an error as first argument are ignored here
+      const ack = this.acks[id];
+      delete this.acks[id];
+
+      if (ack.withError) {
+        ack.call(this, new Error("socket has been disconnected"));
       }
     });
   }

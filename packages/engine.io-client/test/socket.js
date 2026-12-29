@@ -98,6 +98,36 @@ describe("Socket", function () {
     });
   });
 
+  it("should fall back to polling if tryAllTransports and rememberUpgrade are `true`", (done) => {
+    Socket.priorWebsocketSuccess = true;
+
+    const socket = new Socket({
+      transports: ["polling", "websocket"],
+      transportOptions: {
+        websocket: {
+          query: {
+            deny: 1,
+          },
+        },
+      },
+      rememberUpgrade: true,
+      tryAllTransports: true,
+      upgrade: false,
+    });
+
+    expect(socket.transport.name).to.eql("websocket");
+
+    socket.on("open", () => {
+      expect(socket.transport.name).to.eql("polling");
+      socket.close();
+      done();
+    });
+
+    socket.on("error", () => {
+      done(new Error("should not happen"));
+    });
+  });
+
   it("should not connect with the 2nd transport if tryAllTransports is `false`", (done) => {
     const socket = new Socket({
       transports: ["polling", "websocket"],

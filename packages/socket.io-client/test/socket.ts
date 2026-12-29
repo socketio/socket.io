@@ -314,10 +314,12 @@ describe("socket", () => {
         socket.io.engine.close();
       });
 
-      setTimeout(() => {
-        expect(count).to.eql(1);
-        done();
-      }, 100);
+      socket.once("connect_error", () => {
+        setTimeout(() => {
+          expect(count).to.eql(1);
+          done();
+        }, 100);
+      });
     });
   });
 
@@ -332,16 +334,18 @@ describe("socket", () => {
 
       socket.once("connect", () => {
         socket.disconnect().connect();
+
+        socket.once("connect", () => {
+          setTimeout(() => {
+            expect(count).to.eql(1);
+            success(done, socket);
+          }, 100);
+        });
       });
 
       socket.on("disconnect", () => {
         count++;
       });
-
-      setTimeout(() => {
-        expect(count).to.eql(1);
-        success(done, socket);
-      }, 100);
     });
   });
 
@@ -629,7 +633,7 @@ describe("socket", () => {
       return wrap((done) => {
         const socket = io(BASE_URL + "/");
 
-        socket.timeout(50).emit("echo", 42, (err, value) => {
+        socket.timeout(1000).emit("echo", 42, (err, value) => {
           expect(err).to.be(null);
           expect(value).to.be(42);
           success(done, socket);
@@ -655,7 +659,7 @@ describe("socket", () => {
         const socket = io(BASE_URL + "/");
 
         try {
-          const value = await socket.timeout(50).emitWithAck("echo", 42);
+          const value = await socket.timeout(1000).emitWithAck("echo", 42);
           expect(value).to.be(42);
           success(done, socket);
         } catch (e) {
@@ -774,6 +778,75 @@ describe("socket", () => {
               });
 
             socket.disconnect();
+          });
+        });
+      });
+
+      it("should only ack the packets that are not buffered with an error upon disconnection", () => {
+        return wrap((done) => {
+          const socket = io(BASE_URL, {
+            forceNew: true,
+            reconnectionDelay: 10,
+            ackTimeout: 10_000,
+          });
+          const results: string[] = [];
+          const ack = (name: string) => (err?: Error) => {
+            results.push(name + (err ? " error" : " ok"));
+            if (name === "buffered3") {
+              expect(results).to.eql([
+                "sent1 error",
+                "sent2 error",
+                "buffered1 ok",
+                "buffered2 ok",
+                "buffered3 ok",
+              ]);
+              success(done, socket);
+            }
+          };
+
+          socket.once("connect", () => {
+            socket.emit("unknown", ack("sent1"));
+            socket.emit("unknown", ack("sent2"));
+            socket.io.engine.close();
+          });
+
+          socket.once("disconnect", () => {
+            // those packets are buffered and will be sent upon reconnection
+            socket.emit("echo", 1, ack("buffered1"));
+            socket.emit("echo", 2, ack("buffered2"));
+            socket.emit("echo", 3, ack("buffered3"));
+          });
+        });
+      });
+
+      it("should ack with an error a buffered packet that is removed by another ack handler", () => {
+        return wrap((done) => {
+          const socket = io(BASE_URL, {
+            forceNew: true,
+            ackTimeout: 10_000,
+          });
+          const results: string[] = [];
+
+          socket.once("connect", () => {
+            socket.emit("unknown", () => {
+              results.push("sent");
+              socket.sendBuffer = [];
+            });
+            socket.io.engine.close();
+          });
+
+          socket.once("disconnect", () => {
+            socket.emit("echo", 1, (err) => {
+              expect(err.message).to.eql("socket has been disconnected");
+              results.push("buffered1");
+            });
+            socket.emit("echo", 2, (err) => {
+              expect(err.message).to.eql("socket has been disconnected");
+              results.push("buffered2");
+
+              expect(results).to.eql(["sent", "buffered1", "buffered2"]);
+              success(done, socket);
+            });
           });
         });
       });

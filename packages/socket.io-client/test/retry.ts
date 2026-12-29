@@ -111,6 +111,38 @@ describe("retry", () => {
     });
   });
 
+  it("should not emit a packet twice when the heartbeat has expired", () => {
+    return wrap((done) => {
+      const socket = io(BASE_URL, {
+        forceNew: true,
+        retries: 3,
+        ackTimeout: 1000,
+        reconnectionDelay: 10,
+      });
+
+      socket.once("connect", () => {
+        const sent: string[] = [];
+
+        // the device was suspended for longer than the heartbeat interval
+        // @ts-ignore property '_pingTimeoutTime' is private
+        socket.io.engine._pingTimeoutTime = Date.now() - 1;
+
+        socket.onAnyOutgoing((event) => sent.push(event));
+
+        socket.emit("echo", 1, (err, value) => {
+          expect(err).to.be(null);
+          expect(value).to.be(1);
+
+          setTimeout(() => {
+            expect(sent).to.eql(["echo"]);
+
+            success(done, socket);
+          }, 100);
+        });
+      });
+    });
+  });
+
   it("should not emit a packet twice in the 'connect' handler", () => {
     return wrap((done) => {
       const socket = io(BASE_URL, {
@@ -131,19 +163,19 @@ describe("retry", () => {
 
       socket.on("connect", () => {
         socket.emit("echo", null);
+
+        setTimeout(() => {
+          expect(sent).to.eql(["0", '20["echo",null]']);
+
+          expect(received.length).to.eql(3);
+          // 1: engine.io OPEN packet
+          // 2: socket.io CONNECT packet
+          // 3: ack packet
+          expect(received[2]).to.eql("30[null]");
+
+          success(done, socket);
+        }, 100);
       });
-
-      setTimeout(() => {
-        expect(sent).to.eql(["0", '20["echo",null]']);
-
-        expect(received.length).to.eql(3);
-        // 1: engine.io OPEN packet
-        // 2: socket.io CONNECT packet
-        // 3: ack packet
-        expect(received[2]).to.eql("30[null]");
-
-        success(done, socket);
-      }, 100);
     });
   });
 
