@@ -141,6 +141,7 @@ export class Socket<
     SocketData
   >;
   private readonly adapter: Adapter;
+  private closing = false;
   private acks: Map<number, () => void> = new Map();
   private fns: Array<(event: Event, next: (err?: Error) => void) => void> = [];
   private flags: BroadcastFlags = {};
@@ -642,26 +643,33 @@ export class Socket<
    * @private
    */
   _onclose(reason: DisconnectReason, description?: any): this | undefined {
-    if (!this.connected) return this;
+    if (!this.connected || this.closing) return this;
     debug("closing socket - reason %s", reason);
-    this.emitReserved("disconnecting", reason, description);
+    // Keep the socket connected and in its rooms during "disconnecting".
+    // A listener may disconnect the whole room, including this socket.
+    this.closing = true;
+    try {
+      this.emitReserved("disconnecting", reason, description);
 
-    if (
-      this.server._opts.connectionStateRecovery &&
-      RECOVERABLE_DISCONNECT_REASONS.has(reason)
-    ) {
-      debug("connection state recovery is enabled for sid %s", this.id);
-      this.adapter.persistSession({
-        sid: this.id,
-        pid: this.pid,
-        rooms: [...this.rooms],
-        data: this.data,
-      });
+      if (
+        this.server._opts.connectionStateRecovery &&
+        RECOVERABLE_DISCONNECT_REASONS.has(reason)
+      ) {
+        debug("connection state recovery is enabled for sid %s", this.id);
+        this.adapter.persistSession({
+          sid: this.id,
+          pid: this.pid,
+          rooms: [...this.rooms],
+          data: this.data,
+        });
+      }
+
+      this._cleanup();
+      this.client._remove(this);
+      this.connected = false;
+    } finally {
+      this.closing = false;
     }
-
-    this._cleanup();
-    this.client._remove(this);
-    this.connected = false;
     this.emitReserved("disconnect", reason, description);
     return;
   }
@@ -707,7 +715,7 @@ export class Socket<
     if (!this.connected) return this;
     if (close) {
       this.client._disconnect();
-    } else {
+    } else if (!this.closing) {
       this.packet({ type: PacketType.DISCONNECT });
       this._onclose("server namespace disconnect");
     }
