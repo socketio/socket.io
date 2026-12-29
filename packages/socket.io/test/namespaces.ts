@@ -1,3 +1,4 @@
+import { createServer } from "http";
 import type { SocketId } from "socket.io-adapter";
 import { Server, Namespace, Socket } from "..";
 import expect from "expect.js";
@@ -7,6 +8,9 @@ import {
   successFn,
   createPartialDone,
   assert,
+  eioHandshake,
+  eioPoll,
+  eioPush,
 } from "./support/util";
 
 describe("namespaces", () => {
@@ -404,6 +408,265 @@ describe("namespaces", () => {
     socket.io.engine.write = () => {}; // prevent the client from sending a CONNECT packet
 
     socket.on("disconnect", successFn(done, io, socket));
+  });
+
+  it("should allow a client to leave and immediately join a namespace again", (done) => {
+    const io = new Server(0);
+    const main = createClient(io, "/", {
+      transports: ["websocket"],
+      reconnection: false,
+    });
+    const admin = main.io.socket("/admin");
+    const events: string[] = [];
+
+    io.of("/admin").on("connection", (socket) => {
+      events.push("connection");
+      socket.on("disconnect", (reason) => {
+        events.push(reason);
+      });
+    });
+
+    main.on("disconnect", () => {
+      done(new Error("should not happen"));
+    });
+
+    admin.once("connect", () => {
+      // the DISCONNECT and CONNECT packets may be received at the same time
+      admin.disconnect().connect();
+
+      admin.once("connect", () => {
+        expect(events).to.eql([
+          "connection",
+          "client namespace disconnect",
+          "connection",
+        ]);
+        main.off("disconnect");
+        success(done, io, main, admin);
+      });
+    });
+  });
+
+  describe("several packets in the same payload", () => {
+    async function setup() {
+      const httpServer = createServer();
+      const io = new Server(httpServer);
+      httpServer.listen(0);
+
+      const events: string[] = [];
+      io.of("/admin").use((_socket, next) => {
+        events.push("middleware");
+        setTimeout(next, 10);
+      });
+      io.of("/admin").on("connection", (socket) => {
+        events.push("connection");
+        socket.on("disconnect", (reason) => {
+          events.push(reason);
+        });
+      });
+
+      const sid = await eioHandshake(httpServer);
+      await eioPush(httpServer, sid, "40\u001e40/admin,");
+      while (!(await eioPoll(httpServer, sid)).includes("40/admin,")) {}
+      events.length = 0;
+      return { httpServer, io, sid, events };
+    }
+
+    it("should handle a DISCONNECT packet followed by a CONNECT packet", async () => {
+      const { httpServer, io, sid, events } = await setup();
+
+      await eioPush(httpServer, sid, "41/admin,\u001e40/admin,");
+      expect(await eioPoll(httpServer, sid)).to.contain("40/admin,");
+
+      expect(events).to.eql([
+        "client namespace disconnect",
+        "middleware",
+        "connection",
+      ]);
+      expect(io.of("/admin").sockets.size).to.eql(1);
+      expect(io.of("/").sockets.size).to.eql(1);
+
+      io.close();
+    });
+
+    it("should create a single socket when there are several CONNECT packets", async () => {
+      const { httpServer, io, sid, events } = await setup();
+
+      await eioPush(httpServer, sid, "41/admin,\u001e40/admin,\u001e40/admin,");
+      expect(await eioPoll(httpServer, sid)).to.contain("40/admin,");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(events).to.eql([
+        "client namespace disconnect",
+        "middleware",
+        "connection",
+      ]);
+      expect(io.of("/admin").sockets.size).to.eql(1);
+      expect(io.of("/").sockets.size).to.eql(1);
+
+      io.close();
+    });
+
+    it("should use the credentials of the last CONNECT packet", async () => {
+      const { httpServer, io, sid } = await setup();
+      const users: string[] = [];
+      io.of("/admin").on("connection", (socket) => {
+        users.push(socket.handshake.auth.user);
+      });
+
+      await eioPush(
+        httpServer,
+        sid,
+        '41/admin,\u001e40/admin,{"user":"A"}\u001e40/admin,{"user":"B"}',
+      );
+      expect(await eioPoll(httpServer, sid)).to.contain("40/admin,");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(users).to.eql(["B"]);
+
+      io.close();
+    });
+
+    it("should keep the child namespace when joining it again", async () => {
+      const httpServer = createServer();
+      const io = new Server(httpServer, { cleanupEmptyChildNamespaces: true });
+      httpServer.listen(0);
+      io.of(/^\/dynamic$/);
+
+      const sid = await eioHandshake(httpServer);
+      await eioPush(httpServer, sid, "40/dynamic,");
+      expect(await eioPoll(httpServer, sid)).to.contain("40/dynamic,");
+      await eioPush(
+        httpServer,
+        sid,
+        "41/dynamic,\u001e40/dynamic,\u001e40/dynamic,",
+      );
+      expect(await eioPoll(httpServer, sid)).to.contain("40/dynamic,");
+
+      expect(io._nsps.has("/dynamic")).to.eql(true);
+      io.of("/dynamic").emit("hello");
+      expect(await eioPoll(httpServer, sid)).to.eql('42/dynamic,["hello"]');
+
+      io.close();
+    });
+
+    it("should keep the rooms when the connection state is recovered", async () => {
+      const httpServer = createServer();
+      const io = new Server(httpServer, { connectionStateRecovery: {} });
+      httpServer.listen(0);
+      io.once("connection", (socket) => {
+        socket.join("room1");
+      });
+
+      const firstSid = await eioHandshake(httpServer);
+      await eioPush(httpServer, firstSid, "40");
+      const { pid } = JSON.parse(
+        (await eioPoll(httpServer, firstSid)).slice(2),
+      );
+      io.emit("hello");
+      const [, offset] = JSON.parse(
+        (await eioPoll(httpServer, firstSid)).slice(2),
+      );
+      await eioPush(httpServer, firstSid, "1");
+
+      const sid = await eioHandshake(httpServer);
+      await eioPush(httpServer, sid, "40");
+      await eioPoll(httpServer, sid);
+      const connect = "40" + JSON.stringify({ pid, offset });
+      await eioPush(httpServer, sid, `41\u001e${connect}\u001e${connect}`);
+      expect(await eioPoll(httpServer, sid)).to.contain(pid);
+
+      io.to("room1").emit("hi");
+      expect(await eioPoll(httpServer, sid)).to.contain('42["hi"');
+      expect(io.sockets.sockets.size).to.eql(1);
+
+      io.close();
+    });
+
+    it("should ignore the CONNECT packet when the connection is closed", async () => {
+      const { httpServer, io, sid, events } = await setup();
+
+      // the last packet is invalid
+      await eioPush(httpServer, sid, "41/admin,\u001e40/admin,\u001e4abc");
+      expect(await eioPoll(httpServer, sid)).to.contain("1");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(events).to.not.contain("middleware");
+      expect(io.of("/admin").sockets.size).to.eql(0);
+      expect(io.of("/").sockets.size).to.eql(0);
+
+      io.close();
+    });
+
+    it("should close the connection when the DISCONNECT packet cannot be processed", async () => {
+      const { httpServer, io, sid } = await setup();
+      const [socket] = io.of("/admin").sockets.values();
+      // for example when a "disconnecting" listener throws and there is an "uncaughtException" handler
+      socket._onpacket = () => {};
+
+      await eioPush(httpServer, sid, "41/admin,\u001e40/admin,");
+      expect(await eioPoll(httpServer, sid)).to.contain("1");
+      expect(io.of("/admin").sockets.size).to.eql(0);
+
+      io.close();
+    });
+
+    it("should close the connection when receiving an EVENT packet before the end of the handshake", async () => {
+      const { httpServer, io, sid, events } = await setup();
+      const [socket] = io.of("/admin").sockets.values();
+      socket.onAny(() => {
+        events.push("event");
+      });
+
+      await eioPush(
+        httpServer,
+        sid,
+        '41/admin,\u001e40/admin,\u001e42/admin,["hello"]',
+      );
+      expect(await eioPoll(httpServer, sid)).to.contain("1");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(events).to.eql(["forced server close"]);
+
+      io.close();
+    });
+
+    it("should close the connection when the dynamic namespace matcher throws", async () => {
+      const httpServer = createServer();
+      const io = new Server(httpServer, { cleanupEmptyChildNamespaces: true });
+      httpServer.listen(0);
+
+      let count = 0;
+      io.of((_name, _auth, next) => {
+        if (++count === 2) {
+          throw new Error("error in the matcher");
+        }
+        next(null, true);
+      });
+
+      const sid = await eioHandshake(httpServer);
+      await eioPush(httpServer, sid, "40/dynamic,");
+      expect(await eioPoll(httpServer, sid)).to.contain("40/dynamic,");
+      await eioPush(httpServer, sid, "41/dynamic,\u001e40/dynamic,");
+      expect(await eioPoll(httpServer, sid)).to.contain("1");
+      expect(count).to.eql(2);
+
+      io.close();
+    });
+
+    it("should allow the client to retry after a middleware error", async () => {
+      const { httpServer, io, sid } = await setup();
+      let count = 0;
+      io.of("/test").use((_socket, next) => {
+        next(++count === 1 ? new Error("nope") : undefined);
+      });
+
+      await eioPush(httpServer, sid, "40/test,");
+      expect(await eioPoll(httpServer, sid)).to.contain("44/test,");
+      await eioPush(httpServer, sid, "40/test,");
+      expect(await eioPoll(httpServer, sid)).to.contain("40/test,");
+
+      io.close();
+    });
   });
 
   it("should exclude a specific socket when emitting", (done) => {

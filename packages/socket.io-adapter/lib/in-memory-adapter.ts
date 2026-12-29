@@ -43,10 +43,75 @@ interface SessionToPersist {
 
 export type Session = SessionToPersist & { missedPackets: unknown[][] };
 
+/**
+ * The sockets that are excluded from a broadcast, as of the start of the broadcast.
+ *
+ * The excluded rooms are only copied if needed, since they might be a lot bigger than the targeted rooms.
+ */
+class ExceptSids {
+  /**
+   * Either the only excluded room, or a copy of the excluded rooms.
+   */
+  private sids?: Set<SocketId>;
+  private isCopied = false;
+  private lookups = 0;
+  private size = 0;
+
+  constructor(private readonly rooms: Set<SocketId>[]) {
+    if (rooms.length === 1) {
+      this.sids = rooms[0];
+      return;
+    }
+    for (const room of rooms) {
+      this.size += room.size;
+    }
+  }
+
+  has(sid: SocketId): boolean {
+    return this.sids ? this.sids.has(sid) : this.hasInAnyRoom(sid);
+  }
+
+  private hasInAnyRoom(sid: SocketId): boolean {
+    // searching each room is only faster than copying them for a few sockets
+    this.lookups += this.rooms.length;
+    if (this.lookups * 10 > this.size) {
+      this.copy();
+      return this.sids.has(sid);
+    }
+    return this.rooms.some((room) => room.has(sid));
+  }
+
+  /**
+   * Must be called before a room is updated.
+   */
+  beforeRoomUpdate(room: Set<SocketId>) {
+    if (!this.isCopied && (this.rooms.length > 1 || this.rooms[0] === room)) {
+      this.copy();
+    }
+  }
+
+  private copy() {
+    this.sids = mergeRooms(this.rooms);
+    this.isCopied = true;
+  }
+}
+
+function mergeRooms(rooms: Set<SocketId>[]) {
+  const sids = new Set<SocketId>();
+  for (const room of rooms) {
+    room.forEach((sid) => sids.add(sid));
+  }
+  return sids;
+}
+
 export class Adapter extends EventEmitter {
   public rooms: Map<Room, Set<SocketId>> = new Map();
   public sids: Map<SocketId, Set<Room>> = new Map();
   private readonly encoder;
+  /**
+   * The exclusions of the broadcasts in progress (there might be several ones, if a listener triggers another broadcast).
+   */
+  private readonly activeExcepts: ExceptSids[] = [];
 
   /**
    * In-memory adapter constructor.
@@ -96,8 +161,10 @@ export class Adapter extends EventEmitter {
         this.rooms.set(room, new Set());
         this.emit("create-room", room);
       }
-      if (!this.rooms.get(room).has(id)) {
-        this.rooms.get(room).add(id);
+      const _room = this.rooms.get(room);
+      if (!_room.has(id)) {
+        this.beforeRoomUpdate(_room);
+        _room.add(id);
         this.emit("join-room", room, id);
       }
     }
@@ -120,6 +187,10 @@ export class Adapter extends EventEmitter {
   private _del(room: Room, id: SocketId) {
     const _room = this.rooms.get(room);
     if (_room != null) {
+      if (this.activeExcepts.length > 0 && _room.size > 0) {
+        if (!_room.has(id)) return;
+        this.beforeRoomUpdate(_room);
+      }
       const deleted = _room.delete(id);
       if (deleted) {
         this.emit("leave-room", room, id);
@@ -331,9 +402,25 @@ export class Adapter extends EventEmitter {
   }
 
   private apply(opts: BroadcastOptions, callback: (socket) => void): void {
-    const rooms = opts.rooms;
-    const except = this.computeExceptSids(opts.except);
+    const except = this.computeExceptSids(opts);
 
+    if (except instanceof ExceptSids) {
+      this.activeExcepts.push(except);
+      try {
+        this.applyExcept(opts.rooms, except, callback);
+      } finally {
+        this.activeExcepts.pop();
+      }
+    } else {
+      this.applyExcept(opts.rooms, except, callback);
+    }
+  }
+
+  private applyExcept(
+    rooms: Set<Room>,
+    except: Pick<Set<SocketId>, "has">,
+    callback: (socket) => void,
+  ): void {
     if (rooms.size) {
       const ids = new Set();
       for (const room of rooms) {
@@ -357,16 +444,26 @@ export class Adapter extends EventEmitter {
     }
   }
 
-  private computeExceptSids(exceptRooms?: Set<Room>) {
-    const exceptSids = new Set();
-    if (exceptRooms && exceptRooms.size > 0) {
-      for (const room of exceptRooms) {
+  private computeExceptSids(opts: BroadcastOptions) {
+    const rooms: Set<SocketId>[] = [];
+    if (opts.except && opts.except.size > 0) {
+      for (const room of opts.except) {
         if (this.rooms.has(room)) {
-          this.rooms.get(room).forEach((sid) => exceptSids.add(sid));
+          rooms.push(this.rooms.get(room));
         }
       }
     }
-    return exceptSids;
+    // with several rooms and no target, copying the rooms once is faster than searching each of them for each socket
+    const shouldCopy =
+      rooms.length === 0 || (rooms.length > 1 && opts.rooms.size === 0);
+    return shouldCopy ? mergeRooms(rooms) : new ExceptSids(rooms);
+  }
+
+  private beforeRoomUpdate(room: Set<SocketId>) {
+    // the array is empty, unless a listener updates a room during a broadcast
+    for (const except of this.activeExcepts) {
+      except.beforeRoomUpdate(room);
+    }
   }
 
   /**

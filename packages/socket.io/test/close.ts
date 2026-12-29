@@ -122,6 +122,29 @@ describe("close", () => {
       io.close();
     });
 
+    it("should close the connection when receiving a CONNECT packet followed by an EVENT packet", async () => {
+      const httpServer = createServer();
+      const io = new Server(httpServer);
+
+      httpServer.listen(0);
+
+      io.on("connection", (socket) => {
+        socket.onAny(() => {
+          throw new Error("should not happen");
+        });
+      });
+
+      const sid = await eioHandshake(httpServer);
+      await eioPush(httpServer, sid, "40");
+      await eioPoll(httpServer, sid);
+      // the namespace is already connected, so the following packet is ignored
+      await eioPush(httpServer, sid, '40\u001e42["some event"]');
+      const body = await eioPoll(httpServer, sid);
+      expect(body).to.be("6\u001e1");
+
+      io.close();
+    });
+
     it("should close the connection when receiving an EVENT packet while not connected", async () => {
       const httpServer = createServer();
       const io = new Server(httpServer);

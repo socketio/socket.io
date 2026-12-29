@@ -223,6 +223,101 @@ describe("socket.io-adapter", () => {
     });
   });
 
+  describe("excluded rooms", () => {
+    // "s1" and "s2" are in the target room, "s2", "s3" and "s4" are in the excluded room
+    function createAdapter(onPacket: (adapter: Adapter, id: string) => void) {
+      const received: string[] = [];
+      const sockets = new Map();
+      const adapter = new Adapter({
+        name: "/",
+        server: { encoder: { encode: () => ["2"] } },
+        sockets,
+      });
+      for (const id of ["s1", "s2", "s3", "s4", "s5"]) {
+        sockets.set(id, {
+          id,
+          client: { writeToEngine: () => received.push(id) },
+          notifyOutgoingListeners: () => onPacket(adapter, id),
+        });
+      }
+      adapter.addAll("s1", new Set(["target"]));
+      adapter.addAll("s2", new Set(["target", "excluded"]));
+      adapter.addAll("s3", new Set(["excluded"]));
+      adapter.addAll("s4", new Set(["excluded"]));
+      adapter.addAll("s5", new Set(["other"]));
+
+      const broadcast = (rooms: string[], except: string[]) => {
+        received.length = 0;
+        adapter.broadcast(
+          { type: 2, data: [] },
+          { rooms: new Set(rooms), except: new Set(except) },
+        );
+        return [...received];
+      };
+      return { adapter, broadcast };
+    }
+
+    it("should exclude the sockets of one or several rooms", () => {
+      const { broadcast } = createAdapter(() => {});
+
+      expect(broadcast(["target"], ["excluded"])).to.eql(["s1"]);
+      expect(broadcast(["target"], ["unknown"])).to.eql(["s1", "s2"]);
+      expect(broadcast([], ["excluded"])).to.eql(["s1", "s5"]);
+      expect(broadcast([], ["excluded", "other"])).to.eql(["s1"]);
+      expect(broadcast([], ["excluded", "other", "target"])).to.eql([]);
+    });
+
+    it("should still exclude a socket which leaves the excluded room during the broadcast", () => {
+      for (const except of [["excluded"], ["excluded", "other"]]) {
+        const { broadcast } = createAdapter((adapter, id) => {
+          if (id === "s1") {
+            adapter.del("s2", "excluded");
+            adapter.del("s3", "excluded");
+            adapter.addAll("s3", new Set(["target"]));
+            adapter.delAll("s4");
+            adapter.addAll("s4", new Set(["target"]));
+          }
+        });
+
+        expect(broadcast(["target"], except)).to.eql(["s1"]);
+        // the updated rooms are used for the next broadcast
+        expect(broadcast(["target"], except)).to.eql(["s1", "s2", "s3", "s4"]);
+      }
+    });
+
+    it("should not exclude a socket which joins the excluded room during the broadcast", () => {
+      const { broadcast } = createAdapter((adapter, id) => {
+        if (id === "s1") {
+          adapter.addAll("s5", new Set(["excluded"]));
+        }
+      });
+
+      expect(broadcast([], ["excluded"])).to.eql(["s1", "s5"]);
+      expect(broadcast([], ["excluded"])).to.eql(["s1"]);
+    });
+
+    it("should handle a broadcast which is triggered by another broadcast", () => {
+      let nested = false;
+      const { broadcast } = createAdapter((adapter, id) => {
+        if (id === "s1" && !nested) {
+          nested = true;
+          try {
+            adapter.broadcast(
+              { type: 2, data: [] },
+              { rooms: new Set(["other"]), except: new Set(["excluded"]) },
+            );
+          } catch (e) {}
+        } else if (id === "s5") {
+          adapter.del("s2", "excluded");
+          throw new Error("error in a listener");
+        }
+      });
+
+      expect(broadcast(["target"], ["excluded"])).to.eql(["s1"]);
+      expect(broadcast(["target"], ["excluded"])).to.eql(["s1", "s2"]);
+    });
+  });
+
   describe("events", () => {
     it("should emit a 'create-room' event", (done) => {
       const adapter = new Adapter({ server: { encoder: null } });
