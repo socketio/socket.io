@@ -411,6 +411,10 @@ export class SessionAwareAdapter extends Adapter {
 
   private sessions: Map<PrivateSessionId, SessionWithTimestamp> = new Map();
   private packets: PersistedPacket[] = [];
+  /**
+   * The index of the last offset that was found, or -1.
+   */
+  private lastOffsetIndex = -1;
 
   constructor(readonly nsp: any) {
     super(nsp);
@@ -429,6 +433,7 @@ export class SessionAwareAdapter extends Adapter {
         const hasExpired = this.packets[i].emittedAt < threshold;
         if (hasExpired) {
           this.packets.splice(0, i + 1);
+          this.lastOffsetIndex = -1;
           break;
         }
       }
@@ -458,7 +463,12 @@ export class SessionAwareAdapter extends Adapter {
       this.sessions.delete(pid);
       return null;
     }
-    const index = this.packets.findIndex((packet) => packet.id === offset);
+    // clients that reconnect at the same time have often received the same last packet
+    let index = this.lastOffsetIndex;
+    if (index === -1 || this.packets[index].id !== offset) {
+      index = this.packets.findIndex((packet) => packet.id === offset);
+      this.lastOffsetIndex = index;
+    }
     if (index === -1) {
       // the offset may be too old
       return null;

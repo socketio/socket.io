@@ -1,5 +1,39 @@
 import { Adapter, SessionAwareAdapter } from "../lib";
 import expect = require("expect.js");
+import { install } from "@sinonjs/fake-timers";
+
+function createSessionAwareAdapter(maxDisconnectionDuration = 5000) {
+  return new SessionAwareAdapter({
+    server: {
+      encoder: {
+        encode(packet) {
+          return packet;
+        },
+      },
+      opts: {
+        connectionStateRecovery: {
+          maxDisconnectionDuration,
+        },
+      },
+    },
+  });
+}
+
+/**
+ * Broadcasts an event to all clients (or to the given rooms) and returns its offset
+ */
+function broadcastEvent(
+  adapter: SessionAwareAdapter,
+  event: string,
+  rooms: string[] = [],
+): string {
+  const data = [event];
+  adapter.broadcast(
+    { nsp: "/", type: 2, data },
+    { rooms: new Set(rooms), except: new Set() },
+  );
+  return data[1];
+}
 
 describe("socket.io-adapter", () => {
   it("should add/remove sockets", () => {
@@ -501,6 +535,99 @@ describe("socket.io-adapter", () => {
       expect(session.missedPackets[0][0]).to.eql("all");
       expect(session.missedPackets[1][0]).to.eql("room");
       expect(session.missedPackets[2][0]).to.eql("no except");
+    });
+
+    it("should restore several sessions with the same offset or with different offsets", async () => {
+      const adapter = createSessionAwareAdapter();
+
+      const offsets = [];
+      for (let i = 0; i < 5; i++) {
+        offsets.push(broadcastEvent(adapter, "event" + i));
+      }
+
+      const restore = async (offset: string) => {
+        adapter.persistSession({
+          sid: "abc",
+          pid: "def",
+          data: "ghi",
+          rooms: ["r1"],
+        });
+        const session = await adapter.restoreSession("def", offset);
+        return session && session.missedPackets.map((data) => data[0]);
+      };
+
+      expect(await restore(offsets[2])).to.eql(["event3", "event4"]);
+      expect(await restore(offsets[2])).to.eql(["event3", "event4"]);
+      expect(await restore(offsets[4])).to.eql([]);
+      expect(await restore(offsets[0])).to.eql([
+        "event1",
+        "event2",
+        "event3",
+        "event4",
+      ]);
+      expect(await restore("unknown")).to.be(null);
+      expect(await restore(offsets[3])).to.eql(["event4"]);
+
+      broadcastEvent(adapter, "event5");
+      expect(await restore(offsets[3])).to.eql(["event4", "event5"]);
+    });
+
+    it("should only restore the packets of the rooms of each session", async () => {
+      const adapter = createSessionAwareAdapter();
+      const offset = broadcastEvent(adapter, "event1");
+      broadcastEvent(adapter, "event2", ["r1"]);
+      broadcastEvent(adapter, "event3", ["r2"]);
+
+      const restore = async (id: string, room: string) => {
+        adapter.persistSession({
+          sid: "s" + id,
+          pid: "p" + id,
+          data: "ghi",
+          rooms: [room],
+        });
+        const session = await adapter.restoreSession("p" + id, offset);
+        return session.missedPackets.map((data) => data[0]);
+      };
+
+      expect(await restore("1", "r1")).to.eql(["event2"]);
+      expect(await restore("2", "r2")).to.eql(["event3"]);
+      expect(await restore("3", "r3")).to.eql([]);
+    });
+
+    it("should restore a session after the oldest packets have been removed", async () => {
+      const clock = install();
+      try {
+        const adapter = createSessionAwareAdapter(55_000);
+
+        const offset1 = broadcastEvent(adapter, "event1");
+        clock.tick(10_000);
+        const offset2 = broadcastEvent(adapter, "event2");
+
+        adapter.persistSession({
+          sid: "abc",
+          pid: "def",
+          data: "ghi",
+          rooms: ["r1"],
+        });
+        expect(
+          (await adapter.restoreSession("def", offset2)).missedPackets,
+        ).to.eql([]);
+
+        // the first packet is removed
+        clock.tick(50_000);
+
+        expect(
+          (await adapter.restoreSession("def", offset2)).missedPackets,
+        ).to.eql([]);
+
+        const offset3 = broadcastEvent(adapter, "event3");
+        expect(
+          (await adapter.restoreSession("def", offset2)).missedPackets,
+        ).to.eql([["event3", offset3]]);
+        expect(await adapter.restoreSession("def", offset1)).to.be(null);
+      } finally {
+        clock.uninstall();
+      }
     });
 
     it("should fail to restore an unknown session", async () => {
