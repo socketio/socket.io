@@ -189,11 +189,7 @@ DEBUG=socket.io* node myapp
 ```
 npm test
 ```
-This runs the `gulp` task `test`. By default the test will be run with the source code in `lib` directory.
-
-Set the environmental variable `TEST_VERSION` to `compat` to test the transpiled es5-compat version of the code.
-
-The `gulp` task `test` will always transpile the source code into es5 and export to `dist` first before running the test.
+This runs the format check, compiles the TypeScript source, and runs the unit tests with Mocha.
 
 
 ## Backers
