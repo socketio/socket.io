@@ -448,6 +448,9 @@ export class Socket<
     const isConnected = this.connected && !this.io.engine?._hasPingExpired();
 
     const discardPacket = this.flags.volatile && !isTransportWritable;
+    // An outgoing listener may emit another event synchronously.
+    this.flags = {};
+
     if (discardPacket) {
       debug("discard packet as the transport is not currently writable");
     } else if (isConnected) {
@@ -456,8 +459,6 @@ export class Socket<
     } else {
       this.sendBuffer.push(packet);
     }
-
-    this.flags = {};
 
     return this;
   }

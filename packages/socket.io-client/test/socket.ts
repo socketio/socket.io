@@ -496,6 +496,25 @@ describe("socket", () => {
   });
 
   describe("onAnyOutgoing", () => {
+    it("should not apply the timeout to an event emitted by a listener", () => {
+      return wrap((done) => {
+        const socket = io(BASE_URL, { forceNew: true });
+
+        socket.on("connect", () => {
+          socket.onAnyOutgoing((event) => {
+            if (event === "getId") {
+              socket.emit("echo", 42, (value) => {
+                expect(value).to.be(42);
+                success(done, socket);
+              });
+            }
+          });
+
+          socket.timeout(1000).emit("getId", () => {});
+        });
+      });
+    });
+
     it("should call listener", () => {
       return wrap((done) => {
         const socket = io(BASE_URL + "/abc", {
