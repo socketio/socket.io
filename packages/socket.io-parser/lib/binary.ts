@@ -21,7 +21,7 @@ export function deconstructPacket(packet: Packet) {
 function _deconstructPacket(
   data: any,
   buffers: BinaryAttachment[],
-  toJSON?: boolean,
+  key: string | number | null = "",
 ) {
   if (!data) return data;
 
@@ -32,17 +32,17 @@ function _deconstructPacket(
   } else if (Array.isArray(data)) {
     const newData = new Array(data.length);
     for (let i = 0; i < data.length; i++) {
-      newData[i] = _deconstructPacket(data[i], buffers);
+      newData[i] = _deconstructPacket(data[i], buffers, i);
     }
     return newData;
   } else if (typeof data === "object" && !(data instanceof Date)) {
-    if (data.toJSON && typeof data.toJSON === "function" && !toJSON) {
-      return _deconstructPacket(data.toJSON(), buffers, true);
+    if (data.toJSON && typeof data.toJSON === "function" && key !== null) {
+      return _deconstructPacket(data.toJSON(String(key)), buffers, null);
     }
     const newData: Record<string, unknown> = {};
     for (const key in data) {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
-        newData[key] = _deconstructPacket(data[key], buffers);
+        newData[key] = _deconstructPacket(data[key], buffers, key);
       }
     }
     return newData;
