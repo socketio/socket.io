@@ -3225,6 +3225,228 @@ describe("server", () => {
           });
         });
       });
+
+      describe("shared compression", () => {
+        // the "deflate" streams that are created by the "ws" package
+        const { createDeflateRaw } = zlib;
+        let streams;
+
+        // the property is not writable
+        function override(value) {
+          Object.defineProperty(zlib, "createDeflateRaw", {
+            configurable: true,
+            enumerable: true,
+            value,
+          });
+        }
+
+        beforeEach(function () {
+          if (process.env.EIO_WS_ENGINE) {
+            return this.skip();
+          }
+          streams = [];
+          override((...args) => {
+            const stream = createDeflateRaw(...args);
+            streams.push(stream);
+            return stream;
+          });
+        });
+
+        afterEach(() => {
+          override(createDeflateRaw);
+        });
+
+        const content = "hello ".repeat(200);
+
+        function encode(data) {
+          const payload = Buffer.from("4" + data);
+          return {
+            wsPreEncodedFrame: WebSocket.Sender.frame(payload, {
+              readOnly: false,
+              mask: false,
+              rsv1: false,
+              opcode: 1,
+              fin: true,
+            }),
+          };
+        }
+
+        function connect(port, perMessageDeflate = true) {
+          const socket = new WebSocket(
+            `ws://localhost:${port}/engine.io/?EIO=4&transport=websocket`,
+            { perMessageDeflate },
+          );
+          socket.messages = [];
+          socket.on("message", (data) => {
+            const message = data.toString();
+            if (message.startsWith("4")) {
+              socket.messages.push(message.slice(1));
+            }
+          });
+          return socket;
+        }
+
+        function start(opts, clientOpts, fn) {
+          engine = listen({ perMessageDeflate: opts }, (port) => {
+            const conns = [];
+            const sockets = clientOpts.map((o) => connect(port, o));
+            engine.on("connection", (conn) => {
+              conns.push(conn);
+              if (conns.length === clientOpts.length) {
+                fn(conns, sockets);
+              }
+            });
+          });
+        }
+
+        function waitFor(sockets, count, fn) {
+          const timer = setInterval(() => {
+            if (sockets.every((s) => s.messages.length >= count)) {
+              clearInterval(timer);
+              fn();
+            }
+          }, 5);
+        }
+
+        it("should compress a broadcast only once", (done) => {
+          start(
+            { serverNoContextTakeover: true },
+            [true, true, true],
+            (conns, sockets) => {
+              const opts = encode(content);
+              conns.forEach((conn) => conn.send(content, { ...opts }));
+
+              waitFor(sockets, 1, () => {
+                sockets.forEach((s) => expect(s.messages).to.eql([content]));
+                expect(streams.length).to.be(1);
+                sockets.forEach((s) => s.close());
+                done();
+              });
+            },
+          );
+        });
+
+        it("should keep the order of the messages", (done) => {
+          start(
+            { serverNoContextTakeover: true, threshold: 10 },
+            [true, true, true],
+            (conns, sockets) => {
+              const count = 100;
+              const expected = conns.map(() => []);
+              for (let i = 0; i < count; i++) {
+                const broadcast = i + content;
+                const opts = encode(broadcast);
+                conns.forEach((conn, j) => {
+                  conn.send(`${i}-${j}`); // below the threshold
+                  conn.send(broadcast, { ...opts });
+                  conn.send(j + broadcast);
+                  expected[j].push(`${i}-${j}`, broadcast, j + broadcast);
+                });
+              }
+
+              waitFor(sockets, 3 * count, () => {
+                conns.forEach((conn) => {
+                  const j = conns.indexOf(conn);
+                  const socket = sockets.find(
+                    (s) => s.messages[0] === `0-${j}`,
+                  );
+                  expect(socket.messages).to.eql(expected[j]);
+                });
+                sockets.forEach((s) => s.close());
+                done();
+              });
+            },
+          );
+        });
+
+        it("should not overflow the stack when many messages are queued", function (done) {
+          this.timeout(10000);
+          start(
+            { serverNoContextTakeover: true },
+            [true, true],
+            ([first, second], sockets) => {
+              const opts = encode(content);
+              first.send(content, { ...opts });
+
+              const timer = setInterval(() => {
+                if (!sockets.some((s) => s.messages.length)) return;
+                clearInterval(timer);
+                // the compressed payload is now available
+                const socket = sockets.find((s) => !s.messages.length);
+                second.send("sent immediately");
+                // the next messages are flushed together, and wait for this one
+                second.send("not shared" + content);
+                for (let i = 0; i < 5000; i++) {
+                  second.send(content, { ...opts });
+                }
+                waitFor([socket], 5002, () => {
+                  sockets.forEach((s) => s.close());
+                  done();
+                });
+              }, 5);
+            },
+          );
+        });
+
+        it("should compress the broadcast again when the first client is closed", (done) => {
+          start(
+            { serverNoContextTakeover: true },
+            [true, true, true],
+            (conns, sockets) => {
+              const opts = encode(content);
+              conns.forEach((conn) => conn.send(content, { ...opts }));
+              // the first client is closed while the payload is being compressed
+              conns[0].transport.socket.terminate();
+
+              const timer = setInterval(() => {
+                const received = sockets.filter((s) => s.messages.length);
+                if (received.length < 2) return;
+                clearInterval(timer);
+                received.forEach((s) => expect(s.messages).to.eql([content]));
+                sockets.forEach((s) => s.close());
+                done();
+              }, 5);
+            },
+          );
+        });
+
+        it("should compress once per window size", (done) => {
+          start(
+            { serverNoContextTakeover: true },
+            [
+              true,
+              { serverMaxWindowBits: 10 },
+              { serverMaxWindowBits: 10 },
+              false,
+            ],
+            (conns, sockets) => {
+              const opts = encode(content);
+              conns.forEach((conn) => conn.send(content, { ...opts }));
+
+              waitFor(sockets, 1, () => {
+                sockets.forEach((s) => expect(s.messages).to.eql([content]));
+                expect(streams.length).to.be(2);
+                sockets.forEach((s) => s.close());
+                done();
+              });
+            },
+          );
+        });
+
+        it("should not share the output when the context is kept", (done) => {
+          start({ threshold: 0 }, [true, true], (conns, sockets) => {
+            const opts = encode(content);
+            conns.forEach((conn) => conn.send(content, { ...opts }));
+
+            waitFor(sockets, 1, () => {
+              sockets.forEach((s) => expect(s.messages).to.eql([content]));
+              expect(streams.length).to.be(2);
+              sockets.forEach((s) => s.close());
+              done();
+            });
+          });
+        });
+      });
     });
   });
 

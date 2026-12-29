@@ -5,8 +5,93 @@ import type { WebSocket as WsWebSocket } from "ws";
 
 const debug = debugModule("engine:ws");
 
+type CompressCallback = (err: Error | null, data?: Buffer) => void;
+
+interface SharedCompression {
+  data?: Buffer;
+  waiting: Array<() => void>;
+}
+
+/**
+ * The compressed payloads of the packets that are sent to several clients (broadcast), by window size.
+ */
+const sharedCompressions = new WeakMap<
+  Buffer,
+  Map<number | undefined, SharedCompression>
+>();
+
+/**
+ * Compresses the payload of a broadcast only once, and not once per client.
+ *
+ * This is only possible when the server does not keep the compression context between two messages (see the
+ * "serverNoContextTakeover" option), as the output does not depend on the previous messages of the client then. The
+ * "ws" package is still in charge of the threshold, of the framing and of the order of the messages.
+ *
+ * @param socket
+ * @return whether the client can share the compressed payloads
+ */
+function shareCompression(socket: WsWebSocket): boolean {
+  // @ts-expect-error use of untyped member
+  const extension = socket._extensions?.["permessage-deflate"];
+
+  if (
+    typeof extension?.compress !== "function" ||
+    !extension.params?.server_no_context_takeover
+  ) {
+    return false;
+  }
+
+  const windowBits = extension.params.server_max_window_bits;
+  const compress = extension.compress.bind(extension);
+
+  extension.compress = (
+    payload: Buffer | string,
+    fin: boolean,
+    callback: CompressCallback,
+  ) => {
+    const compressions =
+      typeof payload === "string" ? undefined : sharedCompressions.get(payload);
+
+    if (!compressions) {
+      return compress(payload, fin, callback);
+    }
+
+    const compression = compressions.get(windowBits);
+
+    if (compression?.data) {
+      // not called synchronously, as the "ws" package would then process its queue recursively
+      process.nextTick(callback, null, compression.data);
+      return;
+    }
+
+    if (compression) {
+      compression.waiting.push(() =>
+        extension.compress(payload, fin, callback),
+      );
+      return;
+    }
+
+    const current: SharedCompression = { waiting: [] };
+    compressions.set(windowBits, current);
+
+    compress(payload, fin, (err: Error | null, data?: Buffer) => {
+      if (err) {
+        // this client was closed in the meantime, the next one will compress the payload
+        compressions.delete(windowBits);
+      } else {
+        current.data = data;
+      }
+      callback(err, data);
+      current.waiting.forEach((resume) => resume());
+    });
+  };
+
+  return true;
+}
+
 export class WebSocket extends Transport {
   private socket: WsWebSocket;
+  private readonly _sharesCompression: boolean;
 
   /**
    * WebSocket transport
@@ -25,6 +110,8 @@ export class WebSocket extends Transport {
     this.socket.once("close", this.onClose.bind(this));
     this.socket.on("error", this.onError.bind(this));
     this.writable = true;
+    this._sharesCompression =
+      !!opts.perMessageDeflate && shareCompression(this.socket);
   }
 
   /**
@@ -56,6 +143,16 @@ export class WebSocket extends Transport {
           packet.options.wsPreEncodedFrame,
           isLast ? this._onSentLast : this._onSent,
         );
+      } else if (this._canShareCompression(packet)) {
+        const payload = packet.options.wsPreEncodedFrame[1];
+        if (!sharedCompressions.has(payload)) {
+          sharedCompressions.set(payload, new Map());
+        }
+        this.socket.send(
+          payload,
+          { binary: false },
+          isLast ? this._onSentLast : this._onSent,
+        );
       } else {
         this.parser.encodePacket(
           packet,
@@ -77,6 +174,18 @@ export class WebSocket extends Transport {
       // @ts-expect-error use of untyped member
       typeof this.socket?._sender?.sendFrame === "function" &&
       packet.options?.wsPreEncodedFrame !== undefined
+    );
+  }
+
+  /**
+   * Whether the compressed payload can be shared with the other clients.
+   * @param packet
+   * @private
+   */
+  private _canShareCompression(packet: Packet) {
+    return (
+      this._sharesCompression &&
+      Buffer.isBuffer(packet.options?.wsPreEncodedFrame?.[1])
     );
   }
 
