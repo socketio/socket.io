@@ -3,7 +3,7 @@ import { io, Manager, ManagerOptions } from "..";
 import hasCORS from "has-cors";
 import { install } from "@sinonjs/fake-timers";
 import textBlobBuilder from "text-blob-builder";
-import { BASE_URL, wrap } from "./support/util";
+import { BASE_URL, success, wrap } from "./support/util";
 import { nextTick } from "engine.io-client";
 
 describe("connection", () => {
@@ -205,6 +205,28 @@ describe("connection", () => {
             socket.io.engine.close();
           }, 100);
         });
+    });
+  });
+
+  it("should reconnect when the connection is closed before being established", () => {
+    return wrap((done) => {
+      const manager = new Manager(BASE_URL, {
+        timeout: false,
+        reconnectionDelay: 10,
+      });
+      const socket = manager.socket("/");
+
+      manager.once("error", (err) => {
+        expect(err).to.be.an(Error);
+
+        socket.once("connect", () => {
+          success(done, socket);
+        });
+      });
+
+      // for example, when the "offline" event is fired in the browser
+      // @ts-ignore onClose() is protected
+      manager.engine.transport.onClose();
     });
   });
 
