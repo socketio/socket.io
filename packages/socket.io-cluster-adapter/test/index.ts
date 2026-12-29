@@ -59,6 +59,26 @@ describe("@socket.io/cluster-adapter", () => {
     });
   });
 
+  it("removes the message listener when an adapter closes", (done) => {
+    workers[0].on("message", (result) => {
+      if (result === "ok") {
+        done();
+      }
+    });
+    workers[0].send("close adapter");
+  });
+
+  it("ignores acknowledgements from closed adapters", (done) => {
+    let closed = 0;
+    workers[0].on("message", ({ serverCount }) => {
+      if (serverCount !== undefined && ++closed === NODES_COUNT - 1) {
+        expect(serverCount).to.be(1);
+        done();
+      }
+    });
+    workers[0].send("close before acknowledgement");
+  });
+
   describe("broadcast", function () {
     it("broadcasts to all clients", (done) => {
       const partialDone = times(3, done);
