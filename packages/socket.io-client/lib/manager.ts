@@ -140,6 +140,7 @@ export class Manager<
   private encoder: Encoder;
   private decoder: Decoder;
   private skipReconnect: boolean;
+  private reconnectTimer: NodeJS.Timeout | undefined;
 
   /**
    * `Manager` constructor.
@@ -318,6 +319,14 @@ export class Manager<
   public open(fn?: (err?: Error) => void): this {
     debug("readyState %s", this._readyState);
     if (~this._readyState.indexOf("open")) return this;
+
+    if (this.reconnectTimer) {
+      debug("opening now instead of waiting for the next reconnection attempt");
+      this.clearTimeoutFn(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+      this._reconnecting = false;
+      this.backoff.reset();
+    }
 
     debug("opening %s", this.uri);
     this.engine = new Engine(this.uri, this.opts);
@@ -589,6 +598,7 @@ export class Manager<
 
       this._reconnecting = true;
       const timer = this.setTimeoutFn(() => {
+        this.reconnectTimer = undefined;
         if (self.skipReconnect) return;
 
         debug("attempting reconnect");
@@ -609,6 +619,7 @@ export class Manager<
           }
         });
       }, delay);
+      this.reconnectTimer = timer;
 
       if (this.opts.autoUnref) {
         timer.unref();
@@ -616,6 +627,7 @@ export class Manager<
 
       this.subs.push(() => {
         this.clearTimeoutFn(timer);
+        this.reconnectTimer = undefined;
       });
     }
   }
