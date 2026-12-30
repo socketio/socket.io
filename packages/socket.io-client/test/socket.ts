@@ -1,8 +1,41 @@
 import expect = require("expect.js");
-import { io } from "..";
+import { io, Manager, Socket } from "..";
+import { PacketType } from "socket.io-parser";
 import { wrap, BASE_URL, success } from "./support/util";
 
 describe("socket", () => {
+  it("should send a DISCONNECT packet when disconnecting during the namespace handshake", () => {
+    const manager = new Manager("http://localhost", { autoConnect: false });
+    (manager as any)._destroy = () => {};
+    const socket = new Socket(manager, "/foo") as any;
+    const packets = [];
+    (manager as any)._packet = (packet) => {
+      packets.push(packet);
+    };
+
+    socket._connectPacketSent = true;
+    socket.disconnect();
+    expect(packets).to.have.length(0);
+
+    (manager as any).emitReserved("packet", {
+      nsp: "/foo",
+      type: PacketType.CONNECT,
+      data: { sid: "abc" },
+    });
+
+    expect(packets).to.have.length(1);
+    expect(packets[0].nsp).to.be("/foo");
+    expect(packets[0].type).to.be(PacketType.DISCONNECT);
+
+    // The temporary listener is removed once the namespace is settled.
+    (manager as any).emitReserved("packet", {
+      nsp: "/foo",
+      type: PacketType.CONNECT,
+      data: { sid: "def" },
+    });
+    expect(packets).to.have.length(1);
+  });
+
   it("should have an accessible socket id equal to the server-side socket id (default namespace)", () => {
     return wrap((done) => {
       const socket = io(BASE_URL, { forceNew: true });

@@ -274,6 +274,8 @@ export class Socket<
   > = {};
   private flags: Flags = {};
   private subs?: Array<VoidFunction>;
+  private _connectPacketSent = false;
+  private _handshakeDisconnectCleanup?: VoidFunction;
   private _anyListeners: Array<(...args: any[]) => void>;
   private _anyOutgoingListeners: Array<(...args: any[]) => void>;
 
@@ -360,6 +362,7 @@ export class Socket<
   public connect(): this {
     if (this.connected) return this;
 
+    this._handshakeDisconnectCleanup?.();
     this.subEvents();
     if (!this.io["_reconnecting"]) this.io.open(); // ensure open
     if ("open" === this.io._readyState) this.onopen();
@@ -637,6 +640,7 @@ export class Socket<
    * @private
    */
   private _sendConnectPacket(data: Record<string, unknown>) {
+    this._connectPacketSent = true;
     this.packet({
       type: PacketType.CONNECT,
       data: this._pid
@@ -836,6 +840,7 @@ export class Socket<
    */
   private onconnect(id: string, pid: string) {
     debug("socket connected with id %s", id);
+    this._connectPacketSent = false;
     this.id = id;
     this.recovered = !!pid && this._pid === pid;
     this._pid = pid; // defined only if connection state recovery is enabled
@@ -908,6 +913,31 @@ export class Socket<
     if (this.connected) {
       debug("performing disconnect (%s)", this.nsp);
       this.packet({ type: PacketType.DISCONNECT });
+    } else if (this._connectPacketSent && !this._handshakeDisconnectCleanup) {
+      // The CONNECT packet was sent but the server has not answered yet. Sending a
+      // DISCONNECT packet now would make the server close the whole connection,
+      // because it does not know this namespace yet. Wait for the CONNECT reply,
+      // then disconnect the server-side socket that was just created.
+      let offPacket: VoidFunction;
+      let offClose: VoidFunction;
+      const cleanup = () => {
+        if (!this._handshakeDisconnectCleanup) return;
+        this._handshakeDisconnectCleanup = undefined;
+        offPacket();
+        offClose();
+      };
+      const onPacket = (packet: Packet) => {
+        if (packet.nsp !== this.nsp) return;
+        if (packet.type === PacketType.CONNECT) {
+          this.packet({ type: PacketType.DISCONNECT });
+          cleanup();
+        } else if (packet.type === PacketType.CONNECT_ERROR) {
+          cleanup();
+        }
+      };
+      offPacket = on(this.io, "packet", onPacket);
+      offClose = on(this.io, "close", cleanup);
+      this._handshakeDisconnectCleanup = cleanup;
     }
 
     // remove socket from pool
