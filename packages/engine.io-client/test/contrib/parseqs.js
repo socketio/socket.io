@@ -24,6 +24,11 @@ describe("querystring test suite", function () {
     expect(queryWithEqualSigns["f=g"]).to.equal("2");
   });
 
+  it("should ignore empty segments but preserve explicit empty names", function () {
+    expect(util.decode("&x=42&&flag&")).to.eql({ x: "42", flag: "" });
+    expect(util.decode("=value&")).to.eql({ "": "value" });
+  });
+
   it("should construct a query string from an object", function () {
     expect(util.encode({ a: "b" })).to.be("a=b");
     expect(util.encode({ a: "b", c: "d" })).to.be("a=b&c=d");

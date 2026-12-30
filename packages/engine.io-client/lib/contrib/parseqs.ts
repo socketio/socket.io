@@ -31,6 +31,7 @@ export function decode (qs) {
     let qry = {};
     let pairs = qs.split('&');
     for (let i = 0, l = pairs.length; i < l; i++) {
+        if (pairs[i] === '') continue;
         let pair = pairs[i].split('=');
         qry[decodeURIComponent(pair[0])] = decodeURIComponent(pair.slice(1).join('='));
     }
