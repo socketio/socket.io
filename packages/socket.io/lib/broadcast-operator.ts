@@ -236,6 +236,26 @@ export class BroadcastOperator<EmitEvents extends EventsMap, SocketData>
     let timedOut = false;
     let responses: any[] = [];
 
+    // Snapshot the sockets that can receive this packet, so that the timeout
+    // cleanup below does not have to visit every socket in the namespace.
+    // A socket that leaves the room before the deadline is still cleaned up,
+    // since its id was captured here.
+    const recipientIds =
+      this.rooms.size && this.adapter.rooms ? new Set<SocketId>() : null;
+    if (recipientIds) {
+      const exceptIds = new Set<SocketId>();
+      for (const room of this.exceptRooms) {
+        this.adapter.rooms.get(room)?.forEach((id) => exceptIds.add(id));
+      }
+      for (const room of this.rooms) {
+        this.adapter.rooms.get(room)?.forEach((id) => {
+          if (!exceptIds.has(id)) {
+            recipientIds.add(id);
+          }
+        });
+      }
+    }
+
     const timer = setTimeout(() => {
       timedOut = true;
 
@@ -244,9 +264,15 @@ export class BroadcastOperator<EmitEvents extends EventsMap, SocketData>
       const packetId = packet.id;
 
       if (packetId !== undefined) {
-        this.adapter.nsp.sockets.forEach((socket) => {
-          socket.acks.delete(packetId);
-        });
+        if (recipientIds) {
+          recipientIds.forEach((id) => {
+            this.adapter.nsp.sockets.get(id)?.acks.delete(packetId);
+          });
+        } else {
+          this.adapter.nsp.sockets.forEach((socket) => {
+            socket.acks.delete(packetId);
+          });
+        }
       }
 
       ack.apply(this, [

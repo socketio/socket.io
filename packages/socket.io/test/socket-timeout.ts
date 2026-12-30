@@ -84,4 +84,52 @@ describe("timeout", () => {
       success(done, io, client);
     });
   });
+
+  it("should only clean up acknowledgement callbacks of the targeted room on timeout", (done) => {
+    const io = new Server(0);
+    const clients = [
+      createClient(io, "/"),
+      createClient(io, "/"),
+      createClient(io, "/"),
+    ];
+
+    clients[0].on("echo", (arg, cb) => {
+      cb(arg);
+    });
+
+    let connected = 0;
+    clients.forEach((client) => {
+      client.on("connect", async () => {
+        if (++connected < clients.length) {
+          return;
+        }
+
+        const serverSockets = clients.map((c) =>
+          io.sockets.sockets.get(c.id),
+        );
+        await serverSockets[0].join("room1");
+        await serverSockets[1].join("room1");
+
+        let ackDeletes = 0;
+        const originalDelete = serverSockets[2].acks.delete.bind(
+          serverSockets[2].acks,
+        );
+        (serverSockets[2].acks as any).delete = (...args: any[]) => {
+          ackDeletes++;
+          return originalDelete(...args);
+        };
+
+        io.to("room1")
+          .timeout(50)
+          .emit("echo", 42, (err, responses) => {
+            expect(err).to.be.an(Error);
+            expect(responses).to.eql([42]);
+            expect(serverSockets[0].acks.size).to.eql(0);
+            expect(serverSockets[1].acks.size).to.eql(0);
+            expect(ackDeletes).to.eql(0);
+            success(done, io, ...clients);
+          });
+      });
+    });
+  });
 });
