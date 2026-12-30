@@ -624,6 +624,8 @@ export abstract class ClusterEngine extends Server {
     const onSuccess = (takeOver: boolean, packets: Packet[]) => {
       if (takeOver) {
         this._remoteTransports.delete(sid);
+        // the session is now owned by this node, so stop forwarding its packets
+        transport.removeAllListeners();
 
         const send = transport.send;
         transport.send = () => {};

@@ -380,6 +380,47 @@ describe("in-memory", () => {
     await promise;
   });
 
+  it("should not forward packets once the session has been taken over", async () => {
+    const published: Message[] = [];
+    const received: string[] = [];
+
+    const promise = new Promise<void>((resolve) => {
+      engine2.on("connection", (socket) => {
+        // from now on, the session is owned by engine2
+        const publishMessage = engine2.publishMessage;
+        engine2.publishMessage = (message) => {
+          published.push(message);
+          publishMessage.call(engine2, message);
+        };
+
+        socket.on("message", (val: string) => received.push(val));
+        socket.on("close", () => resolve());
+      });
+    });
+
+    const sid = await handshake(ports[2]);
+
+    const socket = new WebSocket(
+      `ws://localhost:${ports[1]}/engine.io/?EIO=4&transport=websocket&sid=${sid}`,
+    );
+
+    socket.onopen = () => {
+      socket.send("2probe");
+    };
+
+    socket.onmessage = ({ data }) => {
+      assert.equal(data, "3probe");
+      socket.send("5");
+      socket.send("4hi");
+      socket.close();
+    };
+
+    await promise;
+
+    assert.deepEqual(received, ["hi"]);
+    assert.deepEqual(published, []);
+  });
+
   it("should upgrade (delayed)", async () => {
     const promise = new Promise<void>((resolve) => {
       engine1.on("connection", (socket) => {
