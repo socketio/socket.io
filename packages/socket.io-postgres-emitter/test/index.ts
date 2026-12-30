@@ -276,3 +276,22 @@ describe("@socket.io/postgres-emitter", () => {
     });
   });
 });
+
+describe("@socket.io/postgres-emitter (publish errors)", () => {
+  it("does not retry when the query fails", async () => {
+    let queryCount = 0;
+    const pool = {
+      query: async () => {
+        queryCount++;
+        throw new Error("database unavailable");
+      },
+    };
+    const emitter = new Emitter(pool as any);
+
+    emitter.emit("test", "hello");
+
+    await sleep(50);
+
+    expect(queryCount).to.be(1);
+  });
+});
