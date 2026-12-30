@@ -385,8 +385,7 @@ export class BroadcastOperator<
         payload,
       ]);
     } catch (err) {
-      // @ts-ignore
-      this.emit("error", err);
+      debug("error while publishing message: %o", err);
     }
   }
 
