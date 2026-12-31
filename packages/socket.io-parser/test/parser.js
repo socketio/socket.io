@@ -273,6 +273,22 @@ describe("socket.io-parser", () => {
     });
   });
 
+  it("decodes a CONNECT packet when the reviver returns undefined", () => {
+    const decoder = new Decoder((key, value) =>
+      key === "" ? undefined : value,
+    );
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.type).to.eql(PacketType.CONNECT);
+        expect(packet.data).to.eql(undefined);
+        resolve();
+      });
+
+      decoder.add('0{"token":"123"}');
+    });
+  });
+
   it("throw an error upon parsing error", () => {
     const isInvalidPayload = (str) =>
       expect(() => new Decoder().add(str)).to.throwException(
@@ -281,6 +297,10 @@ describe("socket.io-parser", () => {
 
     isInvalidPayload('442["some","data"');
     isInvalidPayload('0/admin,"invalid"');
+    isInvalidPayload("0notjson");
+    isInvalidPayload("0x");
+    isInvalidPayload("0/admin,notjson");
+    isInvalidPayload("1notjson");
     isInvalidPayload("0[]");
     isInvalidPayload("1/admin,{}");
     isInvalidPayload('2/admin,"invalid');

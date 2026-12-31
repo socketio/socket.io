@@ -306,7 +306,8 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
     try {
       return JSON.parse(str, this.opts.reviver);
     } catch (e) {
-      return undefined;
+      // not `undefined`, which means "no payload" and can come from the reviver
+      return false;
     }
   }
 
