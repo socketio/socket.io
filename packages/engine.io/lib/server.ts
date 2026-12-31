@@ -563,7 +563,19 @@ export abstract class BaseServer extends EventEmitter {
     }, this.opts.upgradeTimeout);
 
     const streamReader = session.incomingBidirectionalStreams.getReader();
-    const result = await streamReader.read();
+    let result;
+    try {
+      result = await streamReader.read();
+    } catch (e) {
+      clearTimeout(timeout);
+      debug(
+        "error while reading WebTransport incoming streams: %s",
+        e?.message ?? e,
+      );
+      return;
+    } finally {
+      streamReader.releaseLock();
+    }
 
     if (result.done) {
       clearTimeout(timeout);
@@ -592,8 +604,22 @@ export abstract class BaseServer extends EventEmitter {
     };
 
     // reading the first packet of the stream
-    const { value, done } = await reader.read();
+    let firstPacket;
+    try {
+      firstPacket = await reader.read();
+    } catch (e) {
+      clearTimeout(timeout);
+      debug(
+        "error while reading first WebTransport packet: %s",
+        e?.message ?? e,
+      );
+      reader.releaseLock();
+      session.close();
+      return;
+    }
     clearTimeout(timeout);
+
+    const { value, done } = firstPacket;
 
     if (done) {
       debug("stream is closed");
