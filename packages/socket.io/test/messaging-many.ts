@@ -544,6 +544,46 @@ describe("messaging many", () => {
     });
   });
 
+  it("should report an error when the adapter cannot count the servers", (done) => {
+    const io = new Server(0);
+    io.of("/").adapter.serverCount = () =>
+      Promise.reject(new Error("connection is closed"));
+
+    io.timeout(200).emit("some event", (err, responses) => {
+      expect(err).to.be.an(Error);
+      expect(err.message).to.be("connection is closed");
+      expect(responses).to.have.length(0);
+
+      success(done, io);
+    });
+  });
+
+  it("should remove the ack callbacks when the adapter cannot count the servers", (done) => {
+    const io = new Server(0);
+    const socket = createClient(io, "/", { multiplex: false });
+
+    io.of("/").adapter.serverCount = () =>
+      Promise.reject(new Error("connection is closed"));
+
+    socket.on("some event", () => {
+      // the client does not acknowledge the event
+    });
+
+    waitFor(socket, "connect").then(() => {
+      io.timeout(200).emit("some event", (err) => {
+        expect(err).to.be.an(Error);
+        expect(err.message).to.be("connection is closed");
+
+        for (const [, serverSocket] of io.of("/").sockets) {
+          // @ts-ignore accessing private acks map to verify cleanup
+          expect(serverSocket.acks.size).to.be(0);
+        }
+
+        success(done, io, socket);
+      });
+    });
+  });
+
   it("should broadcast and return if the packet is sent to 0 client", (done) => {
     const io = new Server(0);
     const socket1 = createClient(io, "/", { multiplex: false });

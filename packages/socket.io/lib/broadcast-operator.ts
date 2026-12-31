@@ -236,10 +236,7 @@ export class BroadcastOperator<EmitEvents extends EventsMap, SocketData>
     let timedOut = false;
     let responses: any[] = [];
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-
-      debug("operation has timed out");
+    const deleteAcks = () => {
       // @ts-expect-error
       const packetId = packet.id;
 
@@ -248,6 +245,13 @@ export class BroadcastOperator<EmitEvents extends EventsMap, SocketData>
           socket.acks.delete(packetId);
         });
       }
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+
+      debug("operation has timed out");
+      deleteAcks();
 
       ack.apply(this, [
         new Error("operation has timed out"),
@@ -300,10 +304,22 @@ export class BroadcastOperator<EmitEvents extends EventsMap, SocketData>
       },
     );
 
-    this.adapter.serverCount().then((serverCount) => {
-      expectedServerCount = serverCount;
-      checkCompleteness();
-    });
+    this.adapter.serverCount().then(
+      (serverCount) => {
+        expectedServerCount = serverCount;
+        checkCompleteness();
+      },
+      (err) => {
+        // the servers cannot be counted (for example Redis is down): report it instead of crashing
+        if (timedOut) return;
+        clearTimeout(timer);
+        deleteAcks();
+        ack.apply(this, [
+          err,
+          this.flags.expectSingleResponse ? null : responses,
+        ]);
+      },
+    );
 
     return true;
   }
