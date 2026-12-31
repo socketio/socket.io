@@ -186,6 +186,56 @@ describe("namespaces", () => {
     });
   });
 
+  it("should disconnect only once when a disconnecting listener closes the room", (done) => {
+    const io = new Server(0);
+    const socket = createClient(io);
+
+    io.on("connection", (s) => {
+      s.join("game");
+      const events: string[] = [];
+      s.on("disconnecting", () => {
+        events.push("disconnecting");
+      });
+      s.once("disconnecting", () => {
+        expect(s.connected).to.be(true);
+        expect(s.rooms).to.contain("game");
+        io.in("game").disconnectSockets();
+      });
+      s.on("disconnect", () => {
+        events.push("disconnect");
+      });
+
+      process.nextTick(() => {
+        s.disconnect();
+        expect(events).to.eql(["disconnecting", "disconnect"]);
+        expect(s.rooms.size).to.be(0);
+        success(done, io, socket);
+      });
+    });
+  });
+
+  it("should clean up the socket when a disconnecting listener throws", (done) => {
+    const io = new Server(0);
+    const socket = createClient(io);
+
+    io.on("connection", (s) => {
+      s.join("game");
+      s.once("disconnecting", () => {
+        throw new Error("listener failed");
+      });
+
+      process.nextTick(() => {
+        expect(() => s._onclose("transport close")).to.throwError(
+          /listener failed/,
+        );
+        expect(s.connected).to.be(false);
+        expect(s.rooms.size).to.be(0);
+        expect(io.sockets.sockets.has(s.id)).to.be(false);
+        success(done, io, socket);
+      });
+    });
+  });
+
   it("should return error connecting to non-existent namespace", (done) => {
     const io = new Server(0);
     const socket = createClient(io, "/doesnotexist");
