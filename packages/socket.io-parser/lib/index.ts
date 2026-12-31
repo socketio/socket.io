@@ -292,9 +292,6 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
     // look up json data
     if (++i < str.length) {
       p.data = this.tryParse(str.substring(i));
-      if (p.data === undefined) {
-        throw new Error("invalid payload");
-      }
     }
 
     if (!Decoder.isPayloadValid(p.type, p.data, this.opts.maxPayloadElements)) {
@@ -309,7 +306,8 @@ export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
     try {
       return JSON.parse(str, this.opts.reviver);
     } catch (e) {
-      return undefined;
+      // not `undefined`, which means "no payload" and can come from the reviver
+      return false;
     }
   }
 
