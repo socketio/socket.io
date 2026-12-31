@@ -663,12 +663,15 @@ export class Socket<
           data: this.data,
         });
       }
-
-      this._cleanup();
-      this.client._remove(this);
-      this.connected = false;
     } finally {
-      this.closing = false;
+      // A transport close is not retried if a listener throws.
+      try {
+        this._cleanup();
+        this.client._remove(this);
+        this.connected = false;
+      } finally {
+        this.closing = false;
+      }
     }
     this.emitReserved("disconnect", reason, description);
     return;
