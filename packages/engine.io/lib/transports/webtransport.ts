@@ -40,7 +40,20 @@ export class WebTransport extends Transport {
       }
     })();
 
-    session.closed.then(() => this.onClose());
+    session.closed.then(
+      () => {
+        if (this.readyState !== "closed") {
+          this.onClose();
+        }
+      },
+      (err) => {
+        debug("session closed due to %s", err);
+        this.onError("webtransport error", err);
+        if (this.readyState !== "closed") {
+          this.onClose();
+        }
+      },
+    );
 
     this.writable = true;
   }
