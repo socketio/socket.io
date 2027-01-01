@@ -1,5 +1,6 @@
 import { Adapter, SessionAwareAdapter } from "../lib";
 import expect = require("expect.js");
+import { install } from "@sinonjs/fake-timers";
 
 describe("socket.io-adapter", () => {
   it("should add/remove sockets", () => {
@@ -550,6 +551,124 @@ describe("socket.io-adapter", () => {
       const session = await adapter.restoreSession("abc", "def");
 
       expect(session).to.be(null);
+    });
+
+    it("should restore the missed packets in order and only once", async () => {
+      const adapter = new SessionAwareAdapter({
+        server: {
+          encoder: {
+            encode(packet) {
+              return packet;
+            },
+          },
+          opts: {
+            connectionStateRecovery: {
+              maxDisconnectionDuration: 5000,
+            },
+          },
+        },
+      });
+
+      adapter.persistSession({
+        sid: "abc",
+        pid: "def",
+        data: "ghi",
+        rooms: ["r1", "r2", "r3"],
+      });
+
+      const broadcast = (name: string, rooms: string[], except = []) => {
+        const data = [name];
+        adapter.broadcast(
+          { nsp: "/", type: 2, data },
+          { rooms: new Set(rooms), except: new Set(except) },
+        );
+        return data[1];
+      };
+
+      broadcast("already received", ["r1"]);
+      // the last packet may have been sent to a room that the socket has left since
+      const offset = broadcast("last received", ["r4"]);
+      broadcast("1", ["r2"]);
+      broadcast("2", ["r1", "r2"]);
+      broadcast("3", []);
+      broadcast("other room", ["r4"]);
+      broadcast("4", ["r3", "r4", "r1"]);
+      broadcast("excluded", ["r1", "r2"], ["r3"]);
+      broadcast("5", ["r1"], ["r4"]);
+
+      const session = await adapter.restoreSession("def", offset);
+
+      expect(session.missedPackets.map(([name]) => name)).to.eql([
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+      ]);
+    });
+
+    it("should remove the expired packets", async () => {
+      const clock = install();
+
+      try {
+        const adapter = new SessionAwareAdapter({
+          server: {
+            encoder: {
+              encode(packet) {
+                return packet;
+              },
+            },
+            opts: {
+              connectionStateRecovery: {
+                maxDisconnectionDuration: 5000,
+              },
+            },
+          },
+        });
+
+        const broadcast = (name: string, rooms: string[]) => {
+          const data = [name];
+          adapter.broadcast(
+            { nsp: "/", type: 2, data },
+            { rooms: new Set(rooms), except: new Set() },
+          );
+          return data[1];
+        };
+
+        const expiredOffset = broadcast("expired", ["r1"]);
+        broadcast("expired", ["r2"]);
+        broadcast("expired", []);
+
+        clock.tick(58_000);
+
+        const offset = broadcast("last received", ["r1"]);
+        broadcast("1", ["r1"]);
+        broadcast("2", []);
+
+        clock.tick(2_000); // the cleanup runs every 60 seconds
+
+        adapter.persistSession({
+          sid: "abc",
+          pid: "def",
+          data: "ghi",
+          rooms: ["r1"],
+        });
+
+        expect(await adapter.restoreSession("def", expiredOffset)).to.be(null);
+
+        const session = await adapter.restoreSession("def", offset);
+
+        expect(session.missedPackets.map(([name]) => name)).to.eql(["1", "2"]);
+
+        // the expired packets must not be kept in memory
+        const { packets, packetsById, packetsByRoom } = adapter as any;
+        expect(packets.length).to.be(3);
+        expect(packetsById.size).to.be(3);
+        expect(packetsByRoom.size).to.be(2); // "r1" and all rooms
+        expect(packetsByRoom.get("r1").length).to.be(2);
+      } finally {
+        clock.uninstall();
+      }
     });
   });
 });
