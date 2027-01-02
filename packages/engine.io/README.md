@@ -69,7 +69,8 @@ import { createServer } from "node:http";
 import { Server } from "engine.io";
 
 const httpServer = createServer();
-const server = new Server(httpServer);
+const server = new Server();
+server.attach(httpServer);
 
 server.on("connection", (socket) => {
   // ...

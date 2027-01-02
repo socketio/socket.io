@@ -43,36 +43,6 @@ These are exposed by `require('engine.io')`:
 
 ### Methods
 
-- `()`
-  - Returns a new `Server` instance. If the first argument is an `http.Server` then the
-    new `Server` instance will be attached to it. Otherwise, the arguments are passed
-    directly to the `Server` constructor.
-  - **Parameters**
-    - `http.Server`: optional, server to attach to.
-    - `Object`: optional, options object (see `Server#constructor` api docs below)
-
-  The following are identical ways to instantiate a server and then attach it.
-
-```js
-const httpServer; // previously created with `http.createServer();` from node.js api.
-
-// create a server first, and then attach
-const eioServer = require('engine.io').Server();
-eioServer.attach(httpServer);
-
-// or call the module as a function to get `Server`
-const eioServer = require('engine.io')();
-eioServer.attach(httpServer);
-
-// immediately attach
-const eioServer = require('engine.io')(httpServer);
-
-// with custom options
-const eioServer = require('engine.io')(httpServer, {
-  maxHttpBufferSize: 1e3
-});
-```
-
 - `listen`
   - Creates an `http.Server` which listens on the given port and attaches WS
     to it. It returns `501 Not Implemented` for regular http requests.
@@ -106,15 +76,26 @@ server.on('connection', /* ... */);
     - **Additionally** See Server `constructor` below for options you can pass for creating the new Server
   - **Returns** `Server` a new Server instance.
 
+Create a server and attach it to an existing HTTP server:
+
+```js
+const { Server } = require('engine.io');
+const httpServer = require('node:http').createServer();
+const server = new Server();
+server.attach(httpServer);
+```
+
+Alternatively, use the top-level `attach` helper to create and attach the server in one step:
+
 ```js
 const engine = require('engine.io');
-const httpServer = require('http').createServer().listen(3000);
+const httpServer = require('node:http').createServer();
 const server = engine.attach(httpServer, {
-  wsEngine: require('eiows').Server // requires having eiows as dependency
+  maxHttpBufferSize: 1e3
 });
-
-server.on('connection', /* ... */);
 ```
+
+To use `eiows` as the WebSocket engine, install it and pass `wsEngine: require('eiows').Server` in the options.
 
 ## Server
 
