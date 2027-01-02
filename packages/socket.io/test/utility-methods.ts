@@ -108,6 +108,26 @@ describe("utility methods", () => {
       expect(serverSockets[1].rooms).to.contain("room3");
       expect(serverSockets[2].rooms).to.not.contain("room3");
     });
+
+    it("can be awaited when the adapter is asynchronous", async () => {
+      // simulate a cluster adapter which only applies the operation
+      // once the other nodes have acknowledged it
+      const adapter = io.of("/").adapter;
+      const addSockets = adapter.addSockets.bind(adapter);
+      const delSockets = adapter.delSockets.bind(adapter);
+      adapter.addSockets = async (opts, rooms) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        addSockets(opts, rooms);
+      };
+      adapter.delSockets = async (opts, rooms) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        delSockets(opts, rooms);
+      };
+      await io.in(serverSockets[0].id).socketsJoin("room1");
+      expect(serverSockets[0].rooms).to.contain("room1");
+      await io.in(serverSockets[0].id).socketsLeave("room1");
+      expect(serverSockets[0].rooms).to.not.contain("room1");
+    });
   });
 
   describe("socketsLeave", () => {
