@@ -1,4 +1,5 @@
 import { isBinary } from "./is-binary.js";
+import { BinaryAttachment, Packet } from "./types.js";
 
 /**
  * Replaces every Buffer | ArrayBuffer | Blob | File in packet with a numbered placeholder.
@@ -8,8 +9,8 @@ import { isBinary } from "./is-binary.js";
  * @public
  */
 
-export function deconstructPacket(packet) {
-  const buffers = [];
+export function deconstructPacket(packet: Packet) {
+  const buffers: BinaryAttachment[] = [];
   const packetData = packet.data;
   const pack = packet;
   pack.data = _deconstructPacket(packetData, buffers);
@@ -17,7 +18,11 @@ export function deconstructPacket(packet) {
   return { packet: pack, buffers: buffers };
 }
 
-function _deconstructPacket(data, buffers, toJSON?) {
+function _deconstructPacket(
+  data: any,
+  buffers: BinaryAttachment[],
+  toJSON?: boolean,
+) {
   if (!data) return data;
 
   if (isBinary(data)) {
@@ -34,7 +39,7 @@ function _deconstructPacket(data, buffers, toJSON?) {
     if (data.toJSON && typeof data.toJSON === "function" && !toJSON) {
       return _deconstructPacket(data.toJSON(), buffers, true);
     }
-    const newData = {};
+    const newData: Record<string, unknown> = {};
     for (const key in data) {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
         newData[key] = _deconstructPacket(data[key], buffers);
@@ -50,24 +55,36 @@ function _deconstructPacket(data, buffers, toJSON?) {
  *
  * @param {Object} packet - event packet with placeholders
  * @param {Array} buffers - binary buffers to put in placeholder positions
+ * @param {number} maxDepth - maximum depth for nested structures
  * @return {Object} reconstructed packet
  * @public
  */
 
-export function reconstructPacket(packet, buffers) {
-  packet.data = _reconstructPacket(packet.data, buffers);
+export function reconstructPacket(
+  packet: Packet,
+  buffers: BinaryAttachment[],
+  maxDepth: number,
+) {
+  packet.data = _reconstructPacket(packet.data, buffers, 0, maxDepth);
   delete packet.attachments; // no longer useful
   return packet;
 }
 
-function _reconstructPacket(data, buffers) {
+function _reconstructPacket(
+  data: any,
+  buffers: BinaryAttachment[],
+  depth: number,
+  maxDepth: number,
+) {
   if (!data) return data;
+
+  if (depth > maxDepth) {
+    throw new Error("Maximum nesting depth exceeded");
+  }
 
   if (data && data._placeholder === true) {
     const isIndexValid =
-      typeof data.num === "number" &&
-      data.num >= 0 &&
-      data.num < buffers.length;
+      Number.isInteger(data.num) && data.num >= 0 && data.num < buffers.length;
     if (isIndexValid) {
       return buffers[data.num]; // appropriate buffer (should be natural order anyway)
     } else {
@@ -75,12 +92,12 @@ function _reconstructPacket(data, buffers) {
     }
   } else if (Array.isArray(data)) {
     for (let i = 0; i < data.length; i++) {
-      data[i] = _reconstructPacket(data[i], buffers);
+      data[i] = _reconstructPacket(data[i], buffers, depth + 1, maxDepth);
     }
   } else if (typeof data === "object") {
     for (const key in data) {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
-        data[key] = _reconstructPacket(data[key], buffers);
+        data[key] = _reconstructPacket(data[key], buffers, depth + 1, maxDepth);
       }
     }
   }

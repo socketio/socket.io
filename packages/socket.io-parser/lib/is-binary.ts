@@ -48,11 +48,7 @@ export function hasBinary(obj: any, toJSON?: boolean) {
     return true;
   }
 
-  if (
-    obj.toJSON &&
-    typeof obj.toJSON === "function" &&
-    arguments.length === 1
-  ) {
+  if (obj.toJSON && typeof obj.toJSON === "function" && !toJSON) {
     return hasBinary(obj.toJSON(), true);
   }
 

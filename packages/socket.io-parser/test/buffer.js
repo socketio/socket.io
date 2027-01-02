@@ -78,6 +78,15 @@ describe("Buffer", () => {
     }).to.throwException(/^illegal attachments$/);
   });
 
+  it("throws an error when adding an attachment with an invalid 'num' attribute (fractional)", () => {
+    const decoder = new Decoder();
+
+    expect(() => {
+      decoder.add('51-["hello",{"_placeholder":true,"num":0.5}]');
+      decoder.add(Buffer.from("world"));
+    }).to.throwException(/^illegal attachments$/);
+  });
+
   it("throws an error when adding an attachment without header", () => {
     const decoder = new Decoder();
 

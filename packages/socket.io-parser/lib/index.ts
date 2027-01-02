@@ -1,9 +1,20 @@
+import { PacketType, Packet, BinaryAttachment } from "./types.js";
 import { Emitter } from "@socket.io/component-emitter";
 import { deconstructPacket, reconstructPacket } from "./binary.js";
 import { isBinary, hasBinary } from "./is-binary.js";
 import debugModule from "debug"; // debug()
 
 const debug = debugModule("socket.io-parser"); // debug()
+
+/**
+ * Maximum number of elements in EVENT and ACK packet payloads.
+ */
+const MAX_PAYLOAD_ELEMENTS = 100;
+
+/**
+ * Maximum depth for nested structures during binary packet reconstruction.
+ */
+const MAX_BINARY_DEPTH = 100;
 
 /**
  * These strings must not be used as event names, as they have a special meaning.
@@ -25,23 +36,7 @@ const RESERVED_EVENTS = [
 
 export const protocol: number = 5;
 
-export enum PacketType {
-  CONNECT,
-  DISCONNECT,
-  EVENT,
-  ACK,
-  CONNECT_ERROR,
-  BINARY_EVENT,
-  BINARY_ACK,
-}
-
-export interface Packet {
-  type: PacketType;
-  nsp: string;
-  data?: any;
-  id?: number;
-  attachments?: number;
-}
+export { PacketType, Packet };
 
 /**
  * A socket.io Encoder instance
@@ -51,9 +46,11 @@ export class Encoder {
   /**
    * Encoder constructor
    *
-   * @param {function} replacer - custom replacer to pass down to JSON.parse
+   * @param {function} replacer - custom replacer to pass down to JSON.stringify()
    */
-  constructor(private replacer?: (this: any, key: string, value: any) => any) {}
+  constructor(
+    protected replacer?: (this: any, key: string, value: any) => any,
+  ) {}
   /**
    * Encode a packet as a single string if non-binary, or as a
    * buffer sequence, depending on packet type.
@@ -83,7 +80,7 @@ export class Encoder {
    * Encode packet as string.
    */
 
-  private encodeAsString(obj: Packet) {
+  protected encodeAsString(obj: Packet) {
     // first is type
     let str = "" + obj.type;
 
@@ -121,7 +118,7 @@ export class Encoder {
    * a list of buffers.
    */
 
-  private encodeAsBinary(obj: Packet) {
+  protected encodeAsBinary(obj: Packet) {
     const deconstruction = deconstructPacket(obj);
     const pack = this.encodeAsString(deconstruction.packet);
     const buffers = deconstruction.buffers;
@@ -147,6 +144,16 @@ export interface DecoderOptions {
    * @default 10
    */
   maxAttachments?: number;
+  /**
+   * Maximum number of elements in EVENT and ACK packet payloads
+   * @default 100
+   */
+  maxPayloadElements?: number;
+  /**
+   * Maximum depth of nested structures in binary packets
+   * @default 100
+   */
+  maxBinaryDepth?: number;
 }
 
 /**
@@ -154,10 +161,11 @@ export interface DecoderOptions {
  *
  * @return {Object} decoder
  */
-export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
-  private reconstructor: BinaryReconstructor;
-  private opts: Required<DecoderOptions>;
-
+export class Decoder extends Emitter<never, never, DecoderReservedEvents> {
+  private reconstructor: BinaryReconstructor | null = null;
+  protected opts: Required<Omit<DecoderOptions, "reviver">> & {
+    reviver?: JSONReviver;
+  };
   /**
    * Decoder constructor
    */
@@ -167,6 +175,8 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
       {
         reviver: undefined,
         maxAttachments: 10,
+        maxPayloadElements: MAX_PAYLOAD_ELEMENTS,
+        maxBinaryDepth: MAX_BINARY_DEPTH,
       },
       typeof opts === "function" ? { reviver: opts } : opts,
     );
@@ -189,7 +199,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
       if (isBinaryEvent || packet.type === PacketType.BINARY_ACK) {
         packet.type = isBinaryEvent ? PacketType.EVENT : PacketType.ACK;
         // binary packet's json
-        this.reconstructor = new BinaryReconstructor(packet);
+        this.reconstructor = new BinaryReconstructor(packet, this.opts);
       } else {
         // non-binary full packet
         super.emitReserved("decoded", packet);
@@ -217,7 +227,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
    * @param {String} str
    * @return {Object} packet
    */
-  private decodeString(str): Packet {
+  protected decodeString(str: string): Packet {
     let i = 0;
     // look up type
     const p: any = {
@@ -236,6 +246,7 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
       const start = i + 1;
       while (str.charAt(++i) !== "-" && i != str.length) {}
       const buf = str.substring(start, i);
+      // @ts-expect-error
       if (buf != Number(buf) || str.charAt(i) !== "-") {
         throw new Error("Illegal attachments");
       }
@@ -263,10 +274,12 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
 
     // look up id
     const next = str.charAt(i + 1);
+    // @ts-expect-error
     if ("" !== next && Number(next) == next) {
       const start = i + 1;
       while (++i) {
         const c = str.charAt(i);
+        // @ts-expect-error
         if (null == c || Number(c) != c) {
           --i;
           break;
@@ -277,31 +290,34 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
     }
 
     // look up json data
-    if (str.charAt(++i)) {
-      const payload = this.tryParse(str.substr(i));
-      if (Decoder.isPayloadValid(p.type, payload)) {
-        p.data = payload;
-      } else {
-        throw new Error("invalid payload");
-      }
+    if (++i < str.length) {
+      p.data = this.tryParse(str.substring(i));
+    }
+
+    if (!Decoder.isPayloadValid(p.type, p.data, this.opts.maxPayloadElements)) {
+      throw new Error("invalid payload");
     }
 
     debug("decoded %s as %j", str, p);
     return p;
   }
 
-  private tryParse(str) {
+  protected tryParse(str: string) {
     try {
       return JSON.parse(str, this.opts.reviver);
     } catch (e) {
-      return false;
+      return undefined;
     }
   }
 
-  private static isPayloadValid(type: PacketType, payload: any): boolean {
+  protected static isPayloadValid(
+    type: PacketType,
+    payload: any,
+    maxPayloadElements = MAX_PAYLOAD_ELEMENTS,
+  ): boolean {
     switch (type) {
       case PacketType.CONNECT:
-        return isObject(payload);
+        return payload === undefined || isObject(payload);
       case PacketType.DISCONNECT:
         return payload === undefined;
       case PacketType.CONNECT_ERROR:
@@ -312,11 +328,12 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
           Array.isArray(payload) &&
           (typeof payload[0] === "number" ||
             (typeof payload[0] === "string" &&
-              RESERVED_EVENTS.indexOf(payload[0]) === -1))
+              RESERVED_EVENTS.indexOf(payload[0]) === -1)) &&
+          payload.length <= maxPayloadElements
         );
       case PacketType.ACK:
       case PacketType.BINARY_ACK:
-        return Array.isArray(payload);
+        return Array.isArray(payload) && payload.length <= maxPayloadElements;
     }
   }
 
@@ -341,11 +358,13 @@ export class Decoder extends Emitter<{}, {}, DecoderReservedEvents> {
  */
 
 class BinaryReconstructor {
-  private reconPack;
-  private buffers: Array<Buffer | ArrayBuffer> = [];
+  private reconPack: Packet;
+  private buffers: BinaryAttachment[] = [];
+  private opts: { maxBinaryDepth: number };
 
-  constructor(readonly packet: Packet) {
+  constructor(packet: Packet, opts: { maxBinaryDepth: number }) {
     this.reconPack = packet;
+    this.opts = opts;
   }
 
   /**
@@ -356,11 +375,15 @@ class BinaryReconstructor {
    * @return {null | Object} returns null if more binary data is expected or
    *   a reconstructed packet object if all buffers have been received.
    */
-  public takeBinaryData(binData) {
+  public takeBinaryData(binData: BinaryAttachment) {
     this.buffers.push(binData);
     if (this.buffers.length === this.reconPack.attachments) {
       // done with buffer list
-      const packet = reconstructPacket(this.reconPack, this.buffers);
+      const packet = reconstructPacket(
+        this.reconPack,
+        this.buffers,
+        this.opts.maxBinaryDepth,
+      );
       this.finishedReconstruction();
       return packet;
     }
@@ -371,7 +394,7 @@ class BinaryReconstructor {
    * Cleans up binary packet reconstruction variables.
    */
   public finishedReconstruction() {
-    this.reconPack = null;
+    this.reconPack = null as any;
     this.buffers = [];
   }
 }
@@ -411,10 +434,11 @@ function isDataValid(type: PacketType, payload: unknown) {
         Array.isArray(payload) &&
         (typeof payload[0] === "number" ||
           (typeof payload[0] === "string" &&
-            RESERVED_EVENTS.indexOf(payload[0]) === -1))
+            RESERVED_EVENTS.indexOf(payload[0]) === -1)) &&
+        payload.length <= MAX_PAYLOAD_ELEMENTS
       );
     case PacketType.ACK:
-      return Array.isArray(payload);
+      return Array.isArray(payload) && payload.length <= MAX_PAYLOAD_ELEMENTS;
     case PacketType.CONNECT_ERROR:
       return typeof payload === "string" || isObject(payload);
     default:

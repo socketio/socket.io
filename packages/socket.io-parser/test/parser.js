@@ -117,6 +117,122 @@ describe("socket.io-parser", () => {
     }).to.throwException(/^too many attachments$/);
   });
 
+  it("throws an error when receiving too many arguments in EVENT packet", () => {
+    const decoder = new Decoder({ maxPayloadElements: 2 });
+
+    expect(() => {
+      decoder.add('2["event", "arg1", "arg2", "arg3"]');
+    }).to.throwException(/^invalid payload$/);
+  });
+
+  it("throws an error when receiving too many arguments in ACK packet", () => {
+    const decoder = new Decoder({ maxPayloadElements: 2 });
+
+    expect(() => {
+      decoder.add('31["arg1", "arg2", "arg3"]');
+    }).to.throwException(/^invalid payload$/);
+  });
+
+  it("allows receiving arguments up to the maxPayloadElements limit", () => {
+    const decoder = new Decoder({ maxPayloadElements: 3 });
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["event", "arg1", "arg2"]);
+        resolve();
+      });
+
+      decoder.add('2["event", "arg1", "arg2"]');
+    });
+  });
+
+  it("allows subclassing the decoder to raise the arguments limit", () => {
+    class CustomDecoder extends Decoder {
+      constructor() {
+        super({ maxPayloadElements: 20 });
+      }
+    }
+
+    const decoder = new CustomDecoder();
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["event", "arg1", "arg2", "arg3", "arg4"]);
+        resolve();
+      });
+
+      decoder.add('2["event", "arg1", "arg2", "arg3", "arg4"]');
+    });
+  });
+
+  it("allows overriding encodeAsString in a subclass", () => {
+    class CustomEncoder extends Encoder {
+      encodeAsString(obj) {
+        return super.encodeAsString(obj).replace('"hello"', '"HELLO"');
+      }
+    }
+
+    const encoder = new CustomEncoder();
+    const encodedPackets = encoder.encode({
+      type: PacketType.EVENT,
+      nsp: "/",
+      data: ["hello"],
+    });
+
+    expect(encodedPackets).to.eql(['2["HELLO"]']);
+  });
+
+  it("allows overriding decodeString in a subclass", () => {
+    let maxAttachments;
+    class CustomDecoder extends Decoder {
+      decodeString(str) {
+        maxAttachments = this.opts.maxAttachments;
+        return super.decodeString(str.replace("HELLO", "hello"));
+      }
+    }
+
+    const decoder = new CustomDecoder();
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["hello"]);
+        expect(maxAttachments).to.eql(10);
+        resolve();
+      });
+
+      decoder.add('2["HELLO"]');
+    });
+  });
+
+  it("allows subclassing the decoder to raise the attachments limit", () => {
+    class CustomDecoder extends Decoder {
+      constructor() {
+        super({ maxAttachments: 20 });
+      }
+    }
+
+    const encoder = new Encoder();
+    const decoder = new CustomDecoder();
+    const buffers = [];
+    for (let i = 0; i < 15; i++) {
+      buffers.push(Buffer.from([i]));
+    }
+    const encodedPackets = encoder.encode({
+      type: PacketType.EVENT,
+      nsp: "/",
+      data: ["hello", ...buffers],
+    });
+
+    return new Promise((resolve) => {
+      decoder.on("decoded", (packet) => {
+        expect(packet.data).to.eql(["hello", ...buffers]);
+        resolve();
+      });
+
+      encodedPackets.forEach((packet) => decoder.add(packet));
+    });
+  });
+
   it("decodes with a custom reviver", () => {
     const decoder = new Decoder((key, value) => {
       if (key === "a") {
@@ -168,12 +284,21 @@ describe("socket.io-parser", () => {
     isInvalidPayload("0[]");
     isInvalidPayload("1/admin,{}");
     isInvalidPayload('2/admin,"invalid');
+    isInvalidPayload("2");
+    isInvalidPayload("2/");
+    isInvalidPayload("2 ");
+    isInvalidPayload("2 []");
+    isInvalidPayload("2[");
+    isInvalidPayload('2,"');
+    isInvalidPayload("2,123");
     isInvalidPayload("2/admin,{}");
     isInvalidPayload('2[{"toString":"foo"}]');
     isInvalidPayload('2[true,"foo"]');
     isInvalidPayload('2[null,"bar"]');
     isInvalidPayload('2["connect"]');
     isInvalidPayload('2["disconnect","123"]');
+    isInvalidPayload("3");
+    isInvalidPayload("3 ");
 
     const isInvalidAttachmentCount = (str) =>
       expect(() => new Decoder().add(str)).to.throwException(
@@ -297,5 +422,110 @@ describe("socket.io-parser", () => {
         data: ["disconnect", "123"],
       }),
     ).to.eql(false);
+
+    expect(
+      isPacketValid({
+        type: 2,
+        nsp: "/",
+        data: [],
+      }),
+    ).to.eql(false);
+
+    expect(
+      isPacketValid({
+        type: 2,
+        nsp: "/",
+        data: undefined,
+      }),
+    ).to.eql(false);
+
+    expect(
+      isPacketValid({
+        type: 3,
+        nsp: "/",
+        data: undefined,
+      }),
+    ).to.eql(false);
+  });
+
+  describe("maxBinaryDepth", () => {
+    it("throws an error when receiving a packet with too deep nesting", () => {
+      const encoder = new Encoder();
+      const data = {
+        a: { b: { c: { d: { e: { f: Buffer.from("test") } } } } },
+      };
+
+      const encodedPackets = encoder.encode({
+        type: PacketType.EVENT,
+        data: ["event", data],
+        nsp: "/",
+      });
+
+      const decoder = new Decoder({ maxBinaryDepth: 5 });
+
+      expect(() => {
+        for (let i = 0; i < encodedPackets.length; i++) {
+          decoder.add(encodedPackets[i]);
+        }
+      }).to.throwException(/^Maximum nesting depth exceeded$/);
+    });
+
+    it("allows receiving a packet within the maxBinaryDepth limit", () => {
+      const encoder = new Encoder();
+      const data = { a: { b: { c: { d: { e: Buffer.from("test") } } } } };
+
+      const encodedPackets = encoder.encode({
+        type: PacketType.EVENT,
+        data: ["event", data],
+        nsp: "/",
+      });
+
+      const decoder = new Decoder({ maxBinaryDepth: 10 });
+
+      return new Promise((resolve) => {
+        decoder.on("decoded", (packet) => {
+          expect(packet.data[0]).to.eql("event");
+          expect(packet.data[1].a.b.c.d.e).to.eql(Buffer.from("test"));
+          resolve();
+        });
+
+        for (let i = 0; i < encodedPackets.length; i++) {
+          decoder.add(encodedPackets[i]);
+        }
+      });
+    });
+
+    it("allows overriding maxBinaryDepth in a subclass", () => {
+      class CustomDecoder extends Decoder {
+        constructor() {
+          super({ maxBinaryDepth: 20 });
+        }
+      }
+
+      const encoder = new Encoder();
+      const data = {
+        a: { b: { c: { d: { e: { f: { g: Buffer.from("test") } } } } } },
+      };
+
+      const encodedPackets = encoder.encode({
+        type: PacketType.EVENT,
+        data: ["event", data],
+        nsp: "/",
+      });
+
+      const decoder = new CustomDecoder();
+
+      return new Promise((resolve) => {
+        decoder.on("decoded", (packet) => {
+          expect(packet.data[0]).to.eql("event");
+          expect(packet.data[1].a.b.c.d.e.f.g).to.eql(Buffer.from("test"));
+          resolve();
+        });
+
+        for (let i = 0; i < encodedPackets.length; i++) {
+          decoder.add(encodedPackets[i]);
+        }
+      });
+    });
   });
 });
