@@ -116,6 +116,26 @@ describe("engine.io-parser (browser only)", () => {
 
   if (typeof TextEncoder === "function") {
     describe("createPacketEncoderStream", () => {
+      it("should not let a text packet overtake a pending Blob", async () => {
+        const stream = createPacketEncoderStream();
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+        const data = new Blob([Uint8Array.of(1, 2, 3)]);
+        const read = data.arrayBuffer.bind(data);
+        data.arrayBuffer = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          return read();
+        };
+
+        writer.write({ type: "message", data });
+        writer.write({ type: "message", data: "a" });
+
+        expect((await reader.read()).value).to.eql(Uint8Array.of(131));
+        expect((await reader.read()).value).to.eql(Uint8Array.of(1, 2, 3));
+        expect((await reader.read()).value).to.eql(Uint8Array.of(2));
+        expect((await reader.read()).value).to.eql(Uint8Array.of(52, 97));
+      });
+
       it("should encode a binary packet (Blob)", async () => {
         const stream = createPacketEncoderStream();
 
