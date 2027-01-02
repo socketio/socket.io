@@ -49,7 +49,8 @@ const decodePayload = (
 export function createPacketEncoderStream(): any {
   return new TransformStream({
     transform(packet: Packet, controller) {
-      encodePacketToBinary(packet, (encodedPacket) => {
+      // Wait for Blob.arrayBuffer() before processing the next packet.
+      return encodePacketToBinary(packet, (encodedPacket) => {
         const payloadLength = encodedPacket.length;
         let header;
         // inspired by the WebSocket format: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_servers#decoding_payload_length
